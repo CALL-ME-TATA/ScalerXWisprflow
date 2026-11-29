@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Any
 
-from .dates import find_dates, find_times, format_date, format_time
+from .dates import MONTHS, RELATIVE_DAYS, WEEKDAYS, find_dates, find_times, format_date, format_time
 from .numbers import format_number, parse_number
 from .tokens import Token, span_text, tokenize
 
@@ -495,12 +495,25 @@ def _address(tokens: list[Token], text: str) -> Candidate | None:
             label = span_text(text, tokens, s, e)
             return Candidate(label, label, s, e)
     # No keyword: look for place-name tokens ("Kuvempunagar", "12th cross, Saraswathipuram")
+    date_words = set(WEEKDAYS) | set(RELATIVE_DAYS) | set(MONTHS)
+    road_parts = {"st", "nd", "rd", "th", "cross", "main", "stage", "block", "road", "phase", "sector"}
+
+    def joined(a: int, b: int) -> bool:
+        """Adjacent tokens a, b belong to one address unless punctuation separates them.
+        A comma is allowed only after a road part ("12th cross, Saraswathipuram")."""
+        gap = text[tokens[a].end : tokens[b].start]
+        if any(ch in gap for ch in ".;!?"):
+            return False
+        return "," not in gap or tokens[a].norm in road_parts or tokens[a].norm.isdigit()
+
     for k, t in enumerate(tokens):
         if PLACE_SUFFIX.search(t.norm):
             s = k
             while (
                 s > 0
                 and k - s < 3
+                and joined(s - 1, s)
+                and tokens[s - 1].norm not in date_words
                 and tokens[s - 1].norm not in ADDRESS_FILLER | ADDRESS_STOP | CORRECTION_MARKERS
                 and (
                     tokens[s - 1].text[:1].isupper()
@@ -512,8 +525,9 @@ def _address(tokens: list[Token], text: str) -> Candidate | None:
             e = k + 1
             while (
                 e < n
-                and e - k < 4
-                and tokens[e].norm not in ADDRESS_STOP
+                and e - k < 6
+                and joined(e - 1, e)
+                and tokens[e].norm not in ADDRESS_STOP | date_words
                 and (
                     PLACE_SUFFIX.search(tokens[e].norm)
                     or tokens[e].text[:1].isupper()
