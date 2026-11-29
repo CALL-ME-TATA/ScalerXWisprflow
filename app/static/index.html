@@ -1,43 +1,42 @@
 <!doctype html>
-<html lang="en">
+<html lang="hi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#1E3A6E">
+  <meta name="theme-color" content="#ffffff">
   <meta name="description" content="Pakka turns WhatsApp order voice notes into confirmed, paid orders by voice.">
-  <title>Pakka - voice note aaya, order pakka</title>
+  <title>Pakka</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="preload" href="/static/fonts/mukta-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/mukta-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#/" aria-label="Pakka home">
-      <span class="brand-mark" aria-hidden="true"></span>
+  <header class="appbar">
+    <a class="wordmark" href="#/" aria-label="Pakka home">
+      <img src="/static/icons/icon.svg" alt="">
       <span>Pakka</span>
     </a>
-    <nav class="topnav" aria-label="Main">
-      <a href="#/" data-i18n="nav_home">Home</a>
-      <a href="#/customers" data-i18n="nav_customers">Customers</a>
-      <a href="#/settings" data-i18n="nav_settings">Settings</a>
-    </nav>
-    <select id="lang" aria-label="Language">
-      <option value="hi">हिं / Hinglish</option>
+    <nav aria-label="Main" id="topnav"></nav>
+    <select id="lang" class="lang" aria-label="Language">
+      <option value="hi">Hinglish</option>
       <option value="en">English</option>
       <option value="kn">ಕನ್ನಡ</option>
     </select>
   </header>
-  <div id="banner" class="banner" hidden></div>
-  <main id="view" tabindex="-1" aria-live="polite"></main>
-  <div id="toast" class="toast" role="status" hidden></div>
-  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+  <div id="notice" class="notice" role="status" hidden></div>
+  <main id="view" tabindex="-1"></main>
+  <nav class="tabbar" aria-label="Main" id="tabbar"></nav>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
     <form method="dialog">
-      <h2 id="confirm-title"></h2>
-      <div id="confirm-body"></div>
-      <div class="row end">
-        <button value="no" class="btn ghost" id="confirm-no">No</button>
-        <button value="yes" class="btn primary" id="confirm-yes">Yes</button>
+      <p class="dialog-title" id="dialog-title"></p>
+      <div class="dialog-body" id="dialog-body"></div>
+      <div class="dialog-actions">
+        <button value="no" class="btn" id="dialog-no">No</button>
+        <button value="yes" class="btn btn-primary" id="dialog-yes">Yes</button>
       </div>
     </form>
   </dialog>

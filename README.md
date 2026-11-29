@@ -46,6 +46,10 @@ Wispr Flow handles everything the owner says.
 
 The team dictated the prototype prompt and specs through Wispr Flow.
 
+### Design
+
+Pakka replaces the order notebook kept by the stove, so its look comes from that notebook. Ballpoint-blue ink marks actions. Ruled lines and a red margin line turn each order into a ledger page. Haldi yellow marks anything to check, and a green rubber stamp marks a confirmed order. Text is set in Mukta, by the Indian foundry Ek Type, which covers both Latin and Devanagari, and Kannada uses Noto Sans Kannada. Both fonts are self-hosted under the SIL Open Font License. On phones the app has a bottom tab bar for one-handed use, 48 px touch targets, visible focus and reduced-motion support.
+
 ## Why voice comes first
 
 The orders already arrive as voice, and owners think in mixed Hindi, English and Kannada. The barrier is having to type the order into English forms, not the voice note itself. Pakka never asks the owner to type.
