@@ -1,0 +1,25 @@
+services:
+  pakka:
+    build: .
+    image: pakka:latest
+    ports:
+      - "3000:3000"
+    environment:
+      # All optional. The app starts and works without any of them.
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_MODEL: ${SARVAM_MODEL:-saaras:v3}
+      SECOND_ASR: ${SECOND_ASR:-sarvam-translit}
+      SECOND_ASR_URL: ${SECOND_ASR_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      TIMEZONE: ${TIMEZONE:-Asia/Kolkata}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - pakka-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  pakka-data:
