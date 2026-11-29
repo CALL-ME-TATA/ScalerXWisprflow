@@ -172,31 +172,79 @@ async function login() {
 }
 
 // ------------------------------------------------------------------ voice input
-function voiceBox({ placeholder, multiline = false, onSubmit, submitLabel, id }) {
+/* The mic button dictates through the Wispr Flow API when the server has a key
+ * (with business names, the text already in the box and, for replies, the
+ * customer's note as context). Without a key it falls back to the browser's
+ * speech recognition. Either way, the Wispr Flow app's own dictation also works
+ * in every box. */
+async function dictateWithWispr(mic, input, { purpose, orderId }) {
+  if (mic.recorder && mic.recorder.state === "recording") { mic.recorder.stop(); return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (err) { toast(err.message); return; }
+  const chunks = [];
+  const rec = new MediaRecorder(stream);
+  mic.recorder = rec;
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  rec.onstop = async () => {
+    clearTimeout(mic.limit);
+    stream.getTracks().forEach((t) => t.stop());
+    mic.classList.remove("listening");
+    mic.classList.add("busy");
+    mic.setAttribute("aria-label", "Wispr Flow is writing");
+    const fd = new FormData();
+    fd.append("file", new Blob(chunks, { type: rec.mimeType || "audio/webm" }), "dictation.webm");
+    fd.append("purpose", purpose);
+    fd.append("lang", state.lang);
+    fd.append("before_text", input.value);
+    if (orderId) fd.append("order_id", orderId);
+    try {
+      const r = await api("/api/dictate", { method: "POST", body: fd });
+      input.value = input.value ? input.value.replace(/\s*$/, " ") + r.text : r.text;
+      input.dispatchEvent(new Event("input"));
+      input.focus();
+    } catch (err) { toast(err.message); } finally {
+      mic.classList.remove("busy");
+      mic.setAttribute("aria-label", "Speak with Wispr Flow");
+    }
+  };
+  rec.start();
+  mic.classList.add("listening");
+  mic.setAttribute("aria-label", "Stop and send to Wispr Flow");
+  mic.limit = setTimeout(() => rec.state === "recording" && rec.stop(), (state.config.max_dictation_seconds || 120) * 1000);
+}
+
+function dictateWithBrowser(mic, input) {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) return toast(tr("voice_tip"));
+  const rec = new Recognition();
+  rec.lang = SPEECH_LANG[state.lang];
+  rec.interimResults = true;
+  mic.classList.add("listening");
+  const base = input.value ? input.value + " " : "";
+  rec.onresult = (e) => { input.value = base + Array.from(e.results).map((r) => r[0].transcript).join(" "); };
+  rec.onend = () => mic.classList.remove("listening");
+  rec.onerror = () => mic.classList.remove("listening");
+  rec.start();
+}
+
+function voiceBox({ placeholder, multiline = false, onSubmit, submitLabel, id, purpose = "note", orderId = null }) {
   const input = multiline
     ? h("textarea", { class: "voice-input", placeholder, id, rows: 3 })
     : h("input", { type: "text", class: "voice-input", placeholder, id, enterkeyhint: "send" });
-  const mic = h("button", { type: "button", class: "mic", "aria-label": "Speak" });
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Recognition) mic.hidden = true;
-  mic.addEventListener("click", () => {
-    if (!Recognition) return;
-    const rec = new Recognition();
-    rec.lang = SPEECH_LANG[state.lang];
-    rec.interimResults = true;
-    mic.classList.add("listening");
-    const base = input.value ? input.value + " " : "";
-    rec.onresult = (e) => {
-      input.value = base + Array.from(e.results).map((r) => r[0].transcript).join(" ");
-    };
-    rec.onend = () => mic.classList.remove("listening");
-    rec.onerror = () => mic.classList.remove("listening");
-    rec.start();
-  });
+  const wispr = !!(state.config && state.config.wispr) && !!navigator.mediaDevices && "MediaRecorder" in window;
+  const browserSpeech = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const mic = h("button", { type: "button", class: "mic", "aria-label": wispr ? "Speak with Wispr Flow" : "Speak" });
+  if (!wispr && !browserSpeech) mic.hidden = true;
+  mic.addEventListener("click", () => (wispr ? dictateWithWispr(mic, input, { purpose, orderId }) : dictateWithBrowser(mic, input)));
   const submit = h("button", { type: "submit", class: "btn navy" }, submitLabel);
+  const engine = wispr
+    ? h("span", { class: "flow-badge", title: "Dictation by the Wispr Flow API" }, "Wispr Flow")
+    : h("span", { class: "hint" }, tr("voice_tip"));
   const form = h("form", { class: "stack" },
     h("div", { class: "voice-box" }, input, mic),
-    h("div", { class: "row end" }, submit));
+    h("div", { class: "row" }, engine, h("span", { class: "grow" }), submit));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = input.value.trim();
@@ -254,14 +302,13 @@ async function viewHome(root) {
     h("section", { class: "card" },
       h("h1", {}, tr("ask")),
       voiceBox({
-        placeholder: tr("ask_placeholder"), submitLabel: tr("ask"),
+        placeholder: tr("ask_placeholder"), submitLabel: tr("ask"), purpose: "ask",
         onSubmit: async (text) => {
           const r = await api("/api/ask", { json: { text, lang: state.lang } });
           answerBox.replaceChildren(h("p", { class: "answer" }, r.answer), h("ul", { class: "order-list" }, r.orders.map((o) => h("li", {}, orderItem(o)))));
           speak(r.answer);
         },
       }),
-      h("p", { class: "hint" }, tr("voice_tip")),
       answerBox),
     h("a", { class: "btn primary big", href: "#/new" }, "+ " + tr("new_order")),
   );
@@ -338,13 +385,12 @@ async function viewNew(root, params) {
     h("section", { class: "card stack" },
       h("h2", {}, tr("or_type")),
       voiceBox({
-        placeholder: tr("note_placeholder"), multiline: true, submitLabel: tr("read_note"),
+        placeholder: tr("note_placeholder"), multiline: true, submitLabel: tr("read_note"), purpose: "note",
         onSubmit: async (text) => {
           const o = await api("/api/orders/text", { json: { text, customer_id: picker.value ? Number(picker.value) : null } });
           location.hash = `#/orders/${o.id}`;
         },
-      }),
-      h("p", { class: "hint" }, tr("voice_tip"))),
+      })),
   );
   file.hidden = true;
 }
@@ -448,7 +494,7 @@ async function viewOrder(root, id) {
     // Fix by voice
     root.append(h("section", { class: "card stack" }, h("h2", {}, tr("fix_title")),
       voiceBox({
-        placeholder: tr("fix_placeholder"), submitLabel: tr("apply"),
+        placeholder: tr("fix_placeholder"), submitLabel: tr("apply"), purpose: "fix", orderId: o.id,
         onSubmit: async (text, input) => {
           const p = await api(`/api/orders/${o.id}/command`, { json: { text, lang: state.lang } });
           speak(p.readback);
@@ -467,7 +513,7 @@ async function viewOrder(root, id) {
     const result = h("div", { class: "stack" });
     root.append(h("section", { class: "card stack" }, h("h2", {}, tr("confirm_title")),
       voiceBox({
-        placeholder: tr("reply_placeholder"), multiline: true, submitLabel: tr("confirm"),
+        placeholder: tr("reply_placeholder"), multiline: true, submitLabel: tr("confirm"), purpose: "reply", orderId: o.id,
         onSubmit: async (text) => {
           const r = await api(`/api/orders/${o.id}/confirm`, { json: { reply: text, lang: state.lang } });
           speak(r.speech);
@@ -554,7 +600,8 @@ async function viewSettings(root) {
   const cfg = state.config;
   root.append(h("h1", {}, tr("settings_title")), form,
     h("section", { class: "card small muted stack" },
-      h("div", {}, `Speech to text: ${cfg.speech ? "on (Sarvam)" : "off - key not set"}`),
+      h("div", {}, `Wispr Flow dictation: ${cfg.wispr ? "on (Wispr Flow API)" : "Wispr Flow app or browser mic - API key not set"}`),
+      h("div", {}, `Speech to text for customer notes: ${cfg.speech ? "on (Sarvam)" : "off - key not set"}`),
       h("div", {}, `Cross-check model: ${cfg.second_asr}`),
       h("div", {}, `AI extraction: ${cfg.llm ? "on" : "off - rules only"}`),
       h("div", {}, `Version ${cfg.version}`)));

@@ -21,6 +21,7 @@ from .nlp.extract import MISSING, Field, extract, merge_cross_check
 from .nlp.i18n import t
 from .nlp.messages import build_confirmation
 from .nlp.query import parse_query
+from .wispr import DictationContext, WisprClient, WisprError
 
 log = logging.getLogger("pakka.service")
 
@@ -178,7 +179,7 @@ class OrderService:
                 return
             today = self.settings.today()
             ex = extract(primary.text, today)
-            alt = second_pass(self.settings, wav, info, client)
+            alt = second_pass(self.settings, wav, info, client, self.dictionary())
             if alt and alt.text.strip():
                 ex = merge_cross_check(ex, extract(alt.text, today))
             if self.settings.llm_enabled:
@@ -289,6 +290,58 @@ class OrderService:
         if order.get("audio_path"):
             Path(order["audio_path"]).unlink(missing_ok=True)
         self.db.delete_order(order_id)
+
+    # dictation (Wispr Flow)
+    def dictionary(self) -> list[str]:
+        """Words Wispr Flow should spell right: customer names, areas and items this business uses."""
+        words = {"Pakka", "advance", "UPI", "tiffin", "eggless", "dozen", "kilo"}
+        for c in self.db.list_customers():
+            words.add(c["name"])
+        for o in self.db.list_orders(limit=200):
+            for key in ("address", "item"):
+                v = (o["fields"].get(key) or {}).get("value")
+                if isinstance(v, str) and v.strip():
+                    words.add(v.strip())
+        return sorted(words)
+
+    def dictate(
+        self, content: bytes, filename: str, purpose: str, lang: str, order_id: int | None = None, before_text: str = ""
+    ) -> dict[str, Any]:
+        client = WisprClient(self.settings)  # raises WisprKeyNotSet without a key
+        if len(content) < 100:
+            raise Invalid("The recording is empty")
+        tmp = self.store_upload(filename or "dictation.webm", content)
+        wav = tmp.with_name(tmp.stem + "_dict.wav")
+        try:
+            audio.convert_to_wav(tmp, wav, self.settings.max_dictation_seconds)
+            info = audio.analyse(wav)
+            if info.voiced_seconds < 0.3:
+                raise Invalid("No speech heard. Hold the mic and speak.")
+            ctx = DictationContext(purpose=purpose, dictionary=self.dictionary(), before_text=before_text or "")
+            s = self.app_settings()
+            if s.get("business_name"):
+                ctx.user_first_name = s["business_name"].split()[0]
+            if order_id is not None:
+                order = self._get(order_id)
+                if purpose == "reply" and order.get("transcript"):
+                    who = order.get("customer_name") or "Customer"
+                    ctx.conversation_id = f"order-{order_id}"
+                    ctx.participants = [who]
+                    ctx.messages = [{"role": "human", "content": order["transcript"]}]
+            result = client.transcribe(wav.read_bytes(), lang, ctx)
+            if not result.text:
+                raise Invalid("Wispr Flow did not hear any words")
+            return {
+                "text": result.text,
+                "detected_language": result.detected_language,
+                "engine": "wispr-flow",
+                "total_time_ms": result.total_time_ms,
+            }
+        except (audio.AudioError, WisprError) as exc:
+            raise Invalid(str(exc)) from exc
+        finally:
+            tmp.unlink(missing_ok=True)
+            wav.unlink(missing_ok=True)
 
     # questions
     def ask(self, text: str, lang: str) -> dict[str, Any]:

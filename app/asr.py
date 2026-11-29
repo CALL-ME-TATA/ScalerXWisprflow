@@ -156,12 +156,21 @@ class HttpASRClient:
         return Transcript(" ".join(texts).strip(), timing="estimated")
 
 
-def second_pass(settings: Settings, wav_path: Path, info: AudioInfo, primary: SarvamClient) -> Transcript | None:
+def second_pass(
+    settings: Settings, wav_path: Path, info: AudioInfo, primary: SarvamClient, dictionary: list[str] | None = None
+) -> Transcript | None:
     """Best effort: a failure here never blocks the order, it only skips the cross-check."""
+    mode = settings.second_asr_mode
     try:
-        if settings.second_asr == "sarvam-translit":
+        if mode == "wispr" and settings.wispr_enabled:
+            from .wispr import DictationContext, WisprClient
+
+            wav = slice_wav(wav_path, info.speech_start, info.speech_end)
+            ctx = DictationContext(purpose="customer_note", dictionary=dictionary or [])
+            return Transcript(WisprClient(settings).transcribe(wav, "hi", ctx).text, timing="estimated")
+        if mode == "sarvam-translit":
             return primary.transcribe(wav_path, info, mode="translit")
-        if settings.second_asr == "http" and settings.second_asr_url:
+        if mode == "http" and settings.second_asr_url:
             return HttpASRClient(settings.second_asr_url).transcribe(wav_path, info)
     except Exception as exc:  # noqa: BLE001 - cross-check must never fail the order
         log.warning("second transcription skipped: %s", exc)

@@ -75,6 +75,13 @@ main { max-width: 760px; margin: 0 auto; padding: 1rem 1rem 6rem; outline: none;
   cursor: pointer;
 }
 .mic.listening { background-color: var(--red); animation: pulse 1.2s infinite; }
+.mic.busy { background-color: var(--orange); animation: spin-bg 1s linear infinite; cursor: progress; }
+@keyframes spin-bg { 50% { opacity: .6; } }
+.flow-badge {
+  display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; font-weight: 700; color: var(--navy);
+  background: #e8edf8; border-radius: 999px; padding: .25rem .6rem;
+}
+.flow-badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(192,57,43,.5); } 70% { box-shadow: 0 0 0 14px rgba(192,57,43,0); } 100% { box-shadow: 0 0 0 0 rgba(192,57,43,0); } }
 @media (prefers-reduced-motion: reduce) { .mic.listening { animation: none; } }
 

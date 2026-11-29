@@ -33,6 +33,7 @@ from .schemas import (
     TextNoteIn,
 )
 from .services import Invalid, NotFound, OrderService
+from .wispr import WisprKeyNotSet
 
 STATIC_DIR = Path(__file__).parent / "static"
 COOKIE = "pakka_token"
@@ -147,8 +148,13 @@ def config(request: Request) -> dict[str, Any]:
         "speech_message": None
         if s.speech_enabled
         else "Speech key not set: audio notes are off. Typed or dictated notes still work.",
+        "wispr": s.wispr_enabled,
+        "wispr_message": None
+        if s.wispr_enabled
+        else "Wispr Flow key not set: use the Wispr Flow app or the browser mic to dictate.",
         "llm": s.llm_enabled,
-        "second_asr": s.second_asr if s.speech_enabled else "none",
+        "second_asr": s.second_asr_mode if s.speech_enabled else "none",
+        "max_dictation_seconds": s.max_dictation_seconds,
         "ffmpeg": ffmpeg_available(),
         "auth_required": s.auth_enabled,
         "max_upload_mb": s.max_upload_mb,
@@ -306,6 +312,38 @@ def apply_changes(order_id: int, body: ApplyIn, service: OrderService = Depends(
 @app.post("/api/orders/{order_id}/confirm")
 def confirm(order_id: int, body: ConfirmIn, service: OrderService = Depends(svc)) -> dict[str, Any]:
     return run(service.confirm, order_id, body.reply, body.lang)
+
+
+# ------------------------------------------------------------------ dictation (Wispr Flow)
+@app.post("/api/dictate")
+async def dictate(
+    file: UploadFile = File(...),
+    purpose: str = Form(default="note"),
+    lang: str = Form(default="hi"),
+    order_id: int | None = Form(default=None),
+    before_text: str = Form(default="", max_length=4000),
+    service: OrderService = Depends(svc),
+) -> dict[str, Any]:
+    """The owner's speech -> clean text through the Wispr Flow API, with business context."""
+    if purpose not in ("ask", "fix", "reply", "note"):
+        raise HTTPException(422, "Unknown purpose")
+    if not service.settings.wispr_enabled:
+        raise HTTPException(503, "Wispr Flow key not set: add WISPR_API_KEY, or dictate with the Wispr Flow app")
+    content = await file.read(25 * 1024 * 1024 + 1)
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Recording is too long")
+    try:
+        return run(
+            service.dictate,
+            content,
+            file.filename or "dictation.webm",
+            purpose,
+            lang if lang in ("en", "hi", "kn") else "hi",
+            order_id,
+            before_text,
+        )
+    except WisprKeyNotSet as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 # ------------------------------------------------------------------ questions

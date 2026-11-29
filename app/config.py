@@ -26,8 +26,15 @@ class Settings(BaseSettings):
     sarvam_url: str = "https://api.sarvam.ai/speech-to-text"
     sarvam_model: str = "saaras:v3"
     sarvam_mode: str = "codemix"
-    # Second transcription for the cross-check: none | sarvam-translit | http
-    second_asr: str = "sarvam-translit"
+    # Wispr Flow voice interface API: the owner's own speech (fixes, replies, questions, notes)
+    wispr_api_key: SecretStr | None = None
+    wispr_url: str = "https://platform-api.wisprflow.ai/api/v1/dash/api"
+    wispr_languages: str | None = None  # e.g. "hi,en"; default follows the app language
+    max_dictation_seconds: int = 120
+
+    # Second transcription for the cross-check: auto | none | wispr | sarvam-translit | http
+    # auto = Wispr Flow if its key is set, otherwise Sarvam in transliteration mode
+    second_asr: str = "auto"
     second_asr_url: str | None = None  # e.g. a self-hosted IndicConformer endpoint returning {"transcript": "..."}
 
     # Optional LLM for field extraction (any OpenAI-compatible API)
@@ -54,6 +61,16 @@ class Settings(BaseSettings):
     @property
     def speech_enabled(self) -> bool:
         return bool(self.sarvam_api_key and self.sarvam_api_key.get_secret_value().strip())
+
+    @property
+    def wispr_enabled(self) -> bool:
+        return bool(self.wispr_api_key and self.wispr_api_key.get_secret_value().strip())
+
+    @property
+    def second_asr_mode(self) -> str:
+        if self.second_asr == "auto":
+            return "wispr" if self.wispr_enabled else "sarvam-translit"
+        return self.second_asr
 
     @property
     def llm_enabled(self) -> bool:
