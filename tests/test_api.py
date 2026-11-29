@@ -1,0 +1,140 @@
+import math
+import struct
+import wave
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.audio import analyse, convert_to_wav, ffmpeg_available, split_points
+from app.config import get_settings
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("ACCESS_TOKEN", raising=False)
+    get_settings.cache_clear()
+    from app.main import _hits, app
+
+    _hits.clear()
+    with TestClient(app) as c:
+        yield c
+    get_settings.cache_clear()
+
+
+def test_starts_without_keys(client):
+    assert client.get("/api/health").json()["status"] == "ok"
+    cfg = client.get("/api/config").json()
+    assert cfg["speech"] is False and "key not set" in cfg["speech_message"].lower()
+    page = client.get("/")
+    assert page.status_code == 200 and "Pakka" in page.text
+    assert client.get("/manifest.webmanifest").json()["share_target"]["action"] == "/share-target"
+
+
+def test_audio_without_key_says_key_not_set(client):
+    r = client.post("/api/orders/audio", files={"file": ("a.ogg", b"x" * 500, "audio/ogg")})
+    assert r.status_code == 503 and "key not set" in r.json()["detail"].lower()
+
+
+def test_full_text_flow(client):
+    c = client.post("/api/customers", json={"name": "Ramesh", "phone": "9845000001"}).json()
+    o = client.post(
+        "/api/orders/text",
+        json={
+            "text": "Saturday ko do kilo chocolate cake, nahi nahi, dedh kilo, Kuvempunagar wala address, advance 500",
+            "customer_id": c["id"],
+        },
+    ).json()
+    assert o["state"] == "draft"
+    assert o["fields"]["quantity"]["display"] == "1.5 kg"
+    assert o["fields"]["delivery_time"]["status"] == "missing"
+
+    p = client.post(f"/api/orders/{o['id']}/command", json={"text": "time shaam 5 baje", "lang": "hi"}).json()
+    assert p["understood"] and "Sahi hai?" in p["readback"]
+    o = client.post(f"/api/orders/{o['id']}/apply", json={"changes": p["changes"]}).json()
+    assert o["fields"]["delivery_time"]["value"] == "17:00" and o["delivery_time"] == "17:00"
+
+    client.put("/api/settings", json={"business_name": "Riya Bakes", "upi_vpa": "riya@okaxis"})
+    r = client.post(f"/api/orders/{o['id']}/confirm", json={"reply": "haan ji ho jayega", "lang": "en"}).json()
+    assert r["order"]["state"] == "confirmed"
+    assert "upi://pay?pa=riya@okaxis" in r["message"]
+    assert r["whatsapp_link"].startswith("https://wa.me/919845000001")
+
+    a = client.post("/api/ask", json={"text": "Ramesh ka address kya tha?", "lang": "en"}).json()
+    assert a["intent"] == "customer_field" and "Kuvempunagar" in a["answer"]
+    a = client.post("/api/ask", json={"text": "kiska payment baaki hai", "lang": "en"}).json()
+    assert a["intent"] == "pending_payments" and len(a["orders"]) == 1
+
+    o = client.patch(f"/api/orders/{o['id']}", json={"advance_paid": True}).json()
+    assert o["advance_paid"] is True
+    a = client.post("/api/ask", json={"text": "kiska payment baaki hai", "lang": "en"}).json()
+    assert a["orders"] == []
+
+
+def test_validation_and_not_found(client):
+    assert client.post("/api/orders/text", json={"text": ""}).status_code == 422
+    assert client.get("/api/orders/999").status_code == 404
+    assert client.post("/api/orders/text", json={"text": "cake", "customer_id": 999}).status_code == 422
+    assert client.put("/api/settings", json={"language": "fr"}).status_code == 422
+
+
+def test_security_headers(client):
+    r = client.get("/api/health")
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+    assert "default-src 'self'" in r.headers["Content-Security-Policy"]
+
+
+def test_access_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCESS_TOKEN", "s3cret")
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    get_settings.cache_clear()
+    from app.main import _hits, app
+
+    _hits.clear()
+    with TestClient(app) as c:
+        assert c.get("/api/orders").status_code == 401
+        assert c.get("/api/health").status_code == 200
+        assert c.post("/api/login", json={"token": "nope"}).status_code == 401
+        assert c.post("/api/login", json={"token": "s3cret"}).status_code == 200
+        assert c.get("/api/orders").status_code == 200
+    get_settings.cache_clear()
+
+
+def _tone(path: Path, seconds: float, silence_lead: float = 1.0) -> None:
+    rate = 16000
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        frames = bytearray()
+        for n in range(int(rate * (silence_lead + seconds + 1.0))):
+            t = n / rate
+            on = silence_lead <= t < silence_lead + seconds
+            frames += struct.pack("<h", int(8000 * math.sin(2 * math.pi * 220 * t)) if on else 0)
+        w.writeframes(bytes(frames))
+
+
+def test_audio_analysis_and_chunking(tmp_path):
+    p = tmp_path / "tone.wav"
+    _tone(p, 70.0)
+    info = analyse(p)
+    assert 69 <= info.voiced_seconds <= 71
+    assert 0.5 <= info.speech_start <= 1.0
+    chunks = split_points(info, 28.0)
+    assert len(chunks) >= 3 and all(e - s <= 28.0 + 1e-6 for s, e in chunks)
+    assert chunks[0][0] == info.speech_start and chunks[-1][1] == info.speech_end
+    assert all(a[1] == b[0] for a, b in zip(chunks, chunks[1:], strict=False))  # contiguous, nothing dropped
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not installed")
+def test_convert_to_wav(tmp_path):
+    src = tmp_path / "in.wav"
+    _tone(src, 2.0)
+    out = tmp_path / "out.wav"
+    convert_to_wav(src, out, 600)
+    assert analyse(out).voiced_seconds > 1.5

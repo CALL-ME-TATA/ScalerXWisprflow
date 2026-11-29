@@ -1,0 +1,182 @@
+from datetime import date
+
+import pytest
+
+from app.nlp.commands import parse_command, readback
+from app.nlp.dates import find_dates, find_times
+from app.nlp.extract import CHECK, MISSING, OK, extract, merge_cross_check
+from app.nlp.messages import build_confirmation, upi_link, valid_vpa, whatsapp_link
+from app.nlp.numbers import parse_number
+from app.nlp.query import parse_query
+from app.nlp.tokens import tokenize
+
+TODAY = date(2026, 11, 29)  # a Sunday
+
+
+def num(text: str):
+    r = parse_number(tokenize(text), 0)
+    return r[0] if r else None
+
+
+@pytest.mark.parametrize(
+    "text,value",
+    [
+        ("do", 2),
+        ("dedh", 1.5),
+        ("dhai", 2.5),
+        ("saadhe teen", 3.5),
+        ("sawa paanch", 5.25),
+        ("paune chaar", 3.75),
+        ("teen sau chalis", 340),
+        ("dedh sau", 150),
+        ("do hazaar paanch sau", 2500),
+        ("2 hazaar 500", 2500),
+        ("1.5", 1.5),
+        ("2,000", 2000),
+        ("ondu", 1),
+        ("eradu", 2),
+        ("डेढ़", 1.5),
+        ("ढाई", 2.5),
+        ("पांच सौ", 500),
+        ("ಎರಡು", 2),
+        ("five hundred", 500),
+        ("aadha", 0.5),
+    ],
+)
+def test_numbers(text, value):
+    assert num(text) == value
+
+
+def test_separate_numbers_do_not_merge():
+    assert num("do teen") == 2
+    assert num("do 500") == 2
+
+
+def test_relative_and_weekday_dates():
+    d = lambda s: [h.value for h in find_dates(tokenize(s), TODAY)]  # noqa: E731
+    assert d("kal") == [date(2026, 11, 30)]
+    assert d("parso") == [date(2026, 12, 1)]
+    assert d("naale") == [date(2026, 11, 30)]
+    assert d("Saturday ko") == [date(2026, 12, 5)]
+    assert d("shanivar") == [date(2026, 12, 5)]
+    assert d("Sunday") == [date(2026, 12, 6)]  # next Sunday, not today
+    assert d("15 December") == [date(2026, 12, 15)]
+    assert d("5 tarikh") == [date(2026, 12, 5)]
+    assert d("12th cross") == []  # an address, not a date
+    assert d("2nd stage") == []
+
+
+def test_times():
+    tm = lambda s: [h.value.strftime("%H:%M") for h in find_times(tokenize(s))]  # noqa: E731
+    assert tm("shaam 5 baje") == ["17:00"]
+    assert tm("subah 9 baje") == ["09:00"]
+    assert tm("5 baje") == ["17:00"]  # business-hours default
+    assert tm("saadhe paanch baje") == ["17:30"]
+    assert tm("5:30 pm") == ["17:30"]
+    assert tm("sanje 6 gante") == ["18:00"]
+    assert tm("raat 9 baje") == ["21:00"]
+
+
+def test_full_order_with_correction():
+    text = (
+        "Bhaiya, Saturday ko do kilo chocolate cake chahiye, nahi nahi, dedh kilo, aur address wahi "
+        "Kuvempunagar wala, advance 500 kar dungi. Upar Happy Birthday Riya likhna, eggless."
+    )
+    f = extract(text, TODAY).fields
+    assert f["item"].value == "chocolate cake"
+    assert f["quantity"].value == {"amount": 1.5, "unit": "kg"}
+    assert f["quantity"].status == OK
+    assert text[f["quantity"].start : f["quantity"].end] == "dedh kilo"
+    assert f["delivery_date"].value == "2026-12-05"
+    assert f["delivery_time"].status == MISSING
+    assert f["address"].value == "Kuvempunagar"
+    assert f["advance"].value == 500
+    assert f["notes"].value == ['Write "Happy Birthday Riya"', "Eggless"]
+
+
+def test_kannada_english_order():
+    f = extract(
+        "Namaskara, naanu Kavya, ondu kilo red velvet cake beku, naale sanje 6 gante, Vijayanagar 2nd stage", TODAY
+    ).fields
+    assert f["item"].value == "red velvet cake"
+    assert f["quantity"].value == {"amount": 1, "unit": "kg"}
+    assert f["delivery_date"].value == "2026-11-30"
+    assert f["delivery_time"].value == "18:00"
+    assert f["address"].value == "Vijayanagar 2nd stage"
+    assert f["customer_name"].value == "Kavya"
+
+
+def test_price_vs_advance():
+    f = extract("teen sau chalis ka bill hai, advance de do 200, Sunday 5:30 pm, 3 kurta", TODAY).fields
+    assert f["price"].value == 340
+    assert f["advance"].value == 200
+    assert f["quantity"].value == {"amount": 3, "unit": "pcs"}
+
+
+def test_unexplained_conflict_is_flagged_not_guessed():
+    f = extract("do kilo cake aur teen kilo cake", TODAY).fields
+    assert f["quantity"].status == CHECK
+
+
+def test_nothing_invented():
+    f = extract("hello didi kaise ho", TODAY).fields
+    for key in ("item", "quantity", "delivery_date", "delivery_time"):
+        assert f[key].status == MISSING and f[key].value is None
+    assert "price" not in f and "advance" not in f
+
+
+def test_advance_without_amount_is_flagged():
+    f = extract("ek cake kal, advance bhej dungi", TODAY).fields
+    assert f["advance"].value is None and f["advance"].status == CHECK
+
+
+def test_cross_check_flags_disagreement():
+    a = extract("dedh kilo cake kal", TODAY)
+    b = extract("do kilo cake kal", TODAY)
+    merged = merge_cross_check(a, b)
+    assert merged.fields["quantity"].status == CHECK
+    assert "2 kg" in merged.fields["quantity"].reason
+
+
+def test_commands():
+    p = parse_command("time shaam 5 baje", TODAY)
+    assert p.changes["delivery_time"].value == "17:00"
+    p = parse_command("date Saturday nahi, Sunday hai", TODAY)
+    assert p.changes["delivery_date"].value == "2026-12-06"
+    p = parse_command("address 12th cross Kuvempunagar", TODAY)
+    assert p.changes["address"].value == "12th cross Kuvempunagar"
+    p = parse_command("advance mil gaya", TODAY)
+    assert p.mark_paid
+    p = parse_command("hmm theek hai", TODAY)
+    assert not p.understood
+    assert readback(p, "hi").startswith("Samajh nahi")
+
+
+def test_queries():
+    assert parse_query("Saturday ke kitne orders hain?", TODAY).intent == "count_by_date"
+    q = parse_query("Ramesh ka address kya tha?", TODAY)
+    assert (q.intent, q.customer, q.field) == ("customer_field", "Ramesh", "address")
+    assert parse_query("kiska payment baaki hai", TODAY).intent == "pending_payments"
+    assert parse_query("kal ki delivery batao", TODAY).intent == "list_by_date"
+    assert parse_query("red velvet", TODAY).intent == "search"
+
+
+def test_upi_and_whatsapp_links():
+    assert valid_vpa("riya@okaxis")
+    assert not valid_vpa("not a vpa")
+    link = upi_link("riya@okaxis", "Riya Bakes", 500, "Order 7")
+    assert link.startswith("upi://pay?pa=riya@okaxis") and "am=500.00" in link and "cu=INR" in link
+    assert whatsapp_link("hi", "98450 00001").startswith("https://wa.me/919845000001?text=hi")
+
+
+def test_confirmation_message():
+    fields = extract("Saturday ko dedh kilo chocolate cake, shaam 5 baje, Kuvempunagar, advance 500", TODAY).to_dict()
+    r = build_confirmation(
+        order_id=7, fields=fields, reply="haan ji order pakka", business_name="Riya Bakes", vpa="riya@okaxis", today=TODAY
+    )
+    assert r["message"].startswith("Haan ji order pakka.")
+    assert "Order: 1.5 kg chocolate cake" in r["message"]
+    assert "Delivery: Sat, 5 Dec, 5:00 PM" in r["message"]
+    assert r["upi_link"] and "am=500.00" in r["upi_link"]
+    r2 = build_confirmation(order_id=7, fields=fields, reply="", business_name="Riya Bakes", vpa="", today=TODAY)
+    assert r2["upi_link"] is None
