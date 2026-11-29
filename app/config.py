@@ -1,0 +1,78 @@
+"""Runtime configuration. Every secret is optional: the app starts and works without any keys."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from functools import lru_cache
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_env: str = "production"
+    log_level: str = "INFO"
+    data_dir: Path = Path("./data")
+    timezone: str = "Asia/Kolkata"
+    access_token: SecretStr | None = Field(default=None, description="If set, the app asks for this token once")
+    seed_demo_data: bool = True
+
+    # Speech to text (incoming customer notes)
+    sarvam_api_key: SecretStr | None = None
+    sarvam_url: str = "https://api.sarvam.ai/speech-to-text"
+    sarvam_model: str = "saaras:v3"
+    sarvam_mode: str = "codemix"
+    # Second transcription for the cross-check: none | sarvam-translit | http
+    second_asr: str = "sarvam-translit"
+    second_asr_url: str | None = None  # e.g. a self-hosted IndicConformer endpoint returning {"transcript": "..."}
+
+    # Optional LLM for field extraction (any OpenAI-compatible API)
+    llm_api_key: SecretStr | None = None
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_model: str = "gpt-4o-mini"
+    llm_timeout_seconds: float = 20.0
+
+    # Limits
+    max_upload_mb: int = 20
+    max_audio_seconds: int = 600
+    asr_chunk_seconds: float = 28.0  # Sarvam's real-time endpoint accepts up to 30 s
+    min_voiced_seconds: float = 1.0
+    rate_limit_per_minute: int = 60
+
+    @property
+    def audio_dir(self) -> Path:
+        return self.data_dir / "audio"
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "pakka.db"
+
+    @property
+    def speech_enabled(self) -> bool:
+        return bool(self.sarvam_api_key and self.sarvam_api_key.get_secret_value().strip())
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.llm_api_key and self.llm_api_key.get_secret_value().strip())
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.access_token and self.access_token.get_secret_value().strip())
+
+    def today(self) -> date:
+        return datetime.now(ZoneInfo(self.timezone)).date()
+
+    def now_iso(self) -> str:
+        return datetime.now(ZoneInfo(self.timezone)).isoformat(timespec="seconds")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    s = Settings()
+    s.data_dir.mkdir(parents=True, exist_ok=True)
+    s.audio_dir.mkdir(parents=True, exist_ok=True)
+    return s
