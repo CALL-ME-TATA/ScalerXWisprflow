@@ -6,9 +6,11 @@ services:
       - "3000:3000"
     environment:
       # All optional. The app starts and works without any of them.
+      WISPR_API_KEY: ${WISPR_API_KEY:-}
+      WISPR_LANGUAGES: ${WISPR_LANGUAGES:-}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       SARVAM_MODEL: ${SARVAM_MODEL:-saaras:v3}
-      SECOND_ASR: ${SECOND_ASR:-sarvam-translit}
+      SECOND_ASR: ${SECOND_ASR:-auto}
       SECOND_ASR_URL: ${SECOND_ASR_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
