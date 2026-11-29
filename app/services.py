@@ -1,0 +1,397 @@
+"""Order workflow: process a note, apply spoken fixes, confirm, answer questions."""
+
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from dataclasses import asdict
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+from . import audio
+from .asr import ASRError, SarvamClient, Transcript, Word, second_pass
+from .config import Settings
+from .db import Database
+from .llm import llm_extract, merge
+from .nlp.commands import Proposal, parse_command, readback
+from .nlp.dates import format_date
+from .nlp.extract import MISSING, Field, extract, merge_cross_check
+from .nlp.i18n import t
+from .nlp.messages import build_confirmation
+from .nlp.query import parse_query
+
+log = logging.getLogger("pakka.service")
+
+DEFAULT_SETTINGS = {"business_name": "My Home Kitchen", "upi_vpa": "", "language": "hi", "owner_phone": ""}
+OPEN_STATES = ["draft", "confirmed"]
+
+
+class NotFound(Exception):
+    pass
+
+
+class Invalid(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- alignment
+def _word_offsets(transcript: str, words: list[Word]) -> list[tuple[int, int, Word]]:
+    """Locate each timed word in the transcript text, in order."""
+    out = []
+    cursor = 0
+    low = transcript.lower()
+    for w in words:
+        needle = re.sub(r"[^\wऀ-ॿಀ-೿]", "", w.text.lower())
+        if not needle:
+            continue
+        k = low.find(needle, cursor)
+        if k < 0 or k - cursor > 40:
+            continue
+        out.append((k, k + len(needle), w))
+        cursor = k + len(needle)
+    return out
+
+
+def align(fields: dict[str, Field], transcript: str, words: list[Word], duration: float) -> None:
+    """Give every field the audio seconds where it was said."""
+    located = _word_offsets(transcript, words)
+    for f in fields.values():
+        if f.start is None or f.end is None:
+            continue
+        hits = [w for s, e, w in located if s < f.end and e > f.start]
+        if hits:
+            f.t_start, f.t_end = round(min(h.start for h in hits), 2), round(max(h.end for h in hits), 2)
+        elif transcript and duration:
+            f.t_start = round(duration * f.start / len(transcript), 2)
+            f.t_end = round(duration * f.end / len(transcript), 2)
+
+
+# ---------------------------------------------------------------- service
+class OrderService:
+    def __init__(self, settings: Settings, db: Database):
+        self.settings = settings
+        self.db = db
+
+    # settings
+    def app_settings(self) -> dict[str, str]:
+        return {**DEFAULT_SETTINGS, **self.db.get_settings()}
+
+    def update_settings(self, values: dict[str, str]) -> dict[str, str]:
+        clean = {k: str(v).strip() for k, v in values.items() if k in DEFAULT_SETTINGS and v is not None}
+        if clean.get("language") and clean["language"] not in ("en", "hi", "kn"):
+            raise Invalid("language must be en, hi or kn")
+        self.db.set_settings(clean)
+        return self.app_settings()
+
+    # helpers
+    def _get(self, order_id: int) -> dict[str, Any]:
+        order = self.db.get_order(order_id)
+        if not order:
+            raise NotFound(f"Order {order_id} not found")
+        return order
+
+    def _denormalise(self, fields: dict[str, Any]) -> dict[str, Any]:
+        d = (fields.get("delivery_date") or {}).get("value")
+        tm = (fields.get("delivery_time") or {}).get("value")
+        return {"delivery_date": d, "delivery_time": tm}
+
+    def _extract(self, text: str, today: date) -> dict[str, Field]:
+        ex = extract(text, today)
+        if self.settings.llm_enabled:
+            ex = merge(ex, llm_extract(self.settings, text, today))
+        return ex.fields
+
+    # create
+    def create_from_text(self, text: str, customer_id: int | None) -> dict[str, Any]:
+        text = (text or "").strip()
+        if not text:
+            raise Invalid("The note is empty")
+        if len(text) > 4000:
+            raise Invalid("The note is too long")
+        if customer_id is not None and not self.db.get_customer(customer_id):
+            raise Invalid("Unknown customer")
+        today = self.settings.today()
+        fields = self._extract(text, today)
+        data = {k: asdict(f) for k, f in fields.items()}
+        oid = self.db.create_order(
+            source="text",
+            state="draft",
+            now=self.settings.now_iso(),
+            transcript=text,
+            fields=data,
+            customer_id=customer_id,
+            timing="none",
+            **self._denormalise(data),
+        )
+        return self.db.update_order(oid, self.settings.now_iso()) or {}
+
+    def store_upload(self, filename: str, content: bytes) -> Path:
+        ext = Path(filename or "").suffix.lower() or ".ogg"
+        if ext not in audio.ALLOWED_EXTENSIONS:
+            raise Invalid(f"Unsupported audio type {ext}")
+        if len(content) > self.settings.max_upload_mb * 1024 * 1024:
+            raise Invalid(f"Audio is larger than {self.settings.max_upload_mb} MB")
+        if len(content) < 100:
+            raise Invalid("The audio file is empty")
+        path = self.settings.audio_dir / f"{uuid.uuid4().hex}{ext}"
+        path.write_bytes(content)
+        return path
+
+    def create_from_audio(self, upload_path: Path, customer_id: int | None) -> int:
+        if customer_id is not None and not self.db.get_customer(customer_id):
+            raise Invalid("Unknown customer")
+        return self.db.create_order(
+            source="audio",
+            state="processing",
+            now=self.settings.now_iso(),
+            audio_path=str(upload_path),
+            customer_id=customer_id,
+        )
+
+    def process_audio(self, order_id: int) -> None:
+        """Runs in the background after an upload."""
+        order = self._get(order_id)
+        src = Path(order["audio_path"])
+        wav = src.with_suffix(".wav") if src.suffix != ".wav" else src.with_name(src.stem + "_16k.wav")
+        now = self.settings.now_iso
+        try:
+            audio.convert_to_wav(src, wav, self.settings.max_audio_seconds)
+            if src != wav:
+                src.unlink(missing_ok=True)
+            info = audio.analyse(wav)
+            self.db.update_order(
+                order_id,
+                now(),
+                audio_path=str(wav),
+                audio_seconds=round(info.seconds, 2),
+                voiced_seconds=round(info.voiced_seconds, 2),
+            )
+            if info.voiced_seconds < self.settings.min_voiced_seconds:
+                self.db.update_order(order_id, now(), state="unclear", error="Audio not clear: almost no speech found")
+                return
+            client = SarvamClient(self.settings)
+            primary: Transcript = client.transcribe(wav, info)
+            if not primary.text.strip():
+                self.db.update_order(order_id, now(), state="unclear", error="No words were recognised")
+                return
+            today = self.settings.today()
+            ex = extract(primary.text, today)
+            alt = second_pass(self.settings, wav, info, client)
+            if alt and alt.text.strip():
+                ex = merge_cross_check(ex, extract(alt.text, today))
+            if self.settings.llm_enabled:
+                ex = merge(ex, llm_extract(self.settings, primary.text, today))
+            align(ex.fields, primary.text, primary.words, info.seconds)
+            data = {k: asdict(f) for k, f in ex.fields.items()}
+            self.db.update_order(
+                order_id,
+                now(),
+                state="draft",
+                transcript=primary.text,
+                transcript_alt=alt.text if alt else None,
+                language=primary.language,
+                fields=data,
+                words=[asdict(w) for w in primary.words],
+                timing=primary.timing,
+                error=None,
+                **self._denormalise(data),
+            )
+        except (audio.AudioError, ASRError) as exc:
+            self.db.update_order(order_id, now(), state="failed", error=str(exc))
+        except Exception:  # noqa: BLE001 - record any failure on the order instead of losing it
+            log.exception("processing failed for order %s", order_id)
+            self.db.update_order(order_id, now(), state="failed", error="Something went wrong while reading this note")
+
+    # update
+    def update(self, order_id: int, **changes: Any) -> dict[str, Any]:
+        self._get(order_id)
+        allowed: dict[str, Any] = {}
+        if "customer_id" in changes and changes["customer_id"] is not None:
+            if not self.db.get_customer(int(changes["customer_id"])):
+                raise Invalid("Unknown customer")
+            allowed["customer_id"] = int(changes["customer_id"])
+        if changes.get("state") is not None:
+            if changes["state"] not in ("draft", "confirmed", "delivered", "cancelled"):
+                raise Invalid("Invalid state")
+            allowed["state"] = changes["state"]
+        for flag in ("advance_paid", "keep_audio"):
+            if changes.get(flag) is not None:
+                allowed[flag] = int(bool(changes[flag]))
+        order = self.db.update_order(order_id, self.settings.now_iso(), **allowed)
+        if changes.get("state") in ("confirmed", "delivered", "cancelled"):
+            self._release_audio(order_id)
+            order = self._get(order_id)
+        return order or {}
+
+    def propose(self, order_id: int, text: str, lang: str) -> dict[str, Any]:
+        self._get(order_id)
+        proposal = parse_command(text, self.settings.today())
+        return {
+            "understood": proposal.understood,
+            "readback": readback(proposal, lang),
+            "changes": {k: asdict(f) for k, f in proposal.changes.items()},
+            "mark_paid": proposal.mark_paid,
+        }
+
+    def apply(self, order_id: int, changes: dict[str, Any], mark_paid: bool) -> dict[str, Any]:
+        order = self._get(order_id)
+        fields = dict(order["fields"])
+        for key, f in (changes or {}).items():
+            if key not in ("item", "quantity", "price", "advance", "delivery_date", "delivery_time", "address", "notes"):
+                continue
+            if not isinstance(f, dict) or "value" not in f:
+                raise Invalid(f"Bad change for {key}")
+            keep_audio = fields.get(key) or {}
+            # Keep the original audio pointer so the owner can still hear what the customer said.
+            fields[key] = {
+                **f,
+                "status": "ok",
+                "t_start": keep_audio.get("t_start"),
+                "t_end": keep_audio.get("t_end"),
+                "start": keep_audio.get("start"),
+                "end": keep_audio.get("end"),
+            }
+        values: dict[str, Any] = {"fields": fields, **self._denormalise(fields)}
+        if mark_paid:
+            values["advance_paid"] = 1
+        return self.db.update_order(order_id, self.settings.now_iso(), **values) or {}
+
+    def confirm(self, order_id: int, reply: str, lang: str) -> dict[str, Any]:
+        order = self._get(order_id)
+        if order["state"] not in ("draft", "confirmed"):
+            raise Invalid("Only a draft order can be confirmed")
+        s = self.app_settings()
+        result = build_confirmation(
+            order_id=order_id,
+            fields=order["fields"],
+            reply=reply,
+            business_name=s["business_name"] or "Pakka",
+            vpa=s.get("upi_vpa"),
+            customer_phone=order.get("customer_phone"),
+            today=self.settings.today(),
+        )
+        self.db.update_order(order_id, self.settings.now_iso(), state="confirmed", message=result["message"])
+        self._release_audio(order_id)
+        return {**result, "order": self._get(order_id), "speech": t("order_confirmed", lang)}
+
+    def _release_audio(self, order_id: int) -> None:
+        """Delete the voice note once the order is settled, unless the owner chose to keep it."""
+        order = self._get(order_id)
+        if order.get("keep_audio") or not order.get("audio_path"):
+            return
+        Path(order["audio_path"]).unlink(missing_ok=True)
+        self.db.update_order(order_id, self.settings.now_iso(), audio_path=None)
+
+    def delete(self, order_id: int) -> None:
+        order = self._get(order_id)
+        if order.get("audio_path"):
+            Path(order["audio_path"]).unlink(missing_ok=True)
+        self.db.delete_order(order_id)
+
+    # questions
+    def ask(self, text: str, lang: str) -> dict[str, Any]:
+        today = self.settings.today()
+        q = parse_query(text, today)
+        orders: list[dict[str, Any]] = []
+        if q.intent in ("count_by_date", "list_by_date"):
+            when = q.date
+            orders = (
+                self.db.list_orders(states=OPEN_STATES, on_date=when.isoformat())
+                if when
+                else self.db.list_orders(states=OPEN_STATES, from_date=today.isoformat())
+            )
+            label = self._when_label(when, today, lang)
+            answer = t("count_orders", lang, n=len(orders), when=label) if orders else t("no_orders", lang)
+        elif q.intent == "customer_field":
+            customers = self.db.find_customers(q.customer or "")
+            orders = self.db.list_orders(customer_ids=[c["id"] for c in customers], limit=5)
+            if not orders:
+                answer = t("customer_not_found", lang, name=q.customer)
+            else:
+                latest = max(orders, key=lambda o: o["created_at"])
+                orders = [latest]
+                if q.field == "phone":
+                    value = latest.get("customer_phone") or "-"
+                else:
+                    value = ((latest["fields"].get(q.field or "item") or {}).get("display")) or "-"
+                answer = t(
+                    "customer_field",
+                    lang,
+                    name=latest.get("customer_name") or q.customer,
+                    field=t("field_" + (q.field or "item"), lang).lower() if q.field != "phone" else "phone",
+                    value=value,
+                )
+        elif q.intent == "pending_payments":
+            orders = self._pending()
+            total = sum(float((o["fields"].get("advance") or {}).get("value") or 0) for o in orders)
+            answer = t("pending_payments", lang, n=len(orders), total=f"{total:g}") if orders else t("no_pending", lang)
+        elif q.intent == "search":
+            orders = self.db.list_orders(ids=self.db.search(q.terms))
+            answer = t("search_results", lang, n=len(orders)) if orders else t("no_orders", lang)
+        else:
+            orders = self.db.list_orders(states=OPEN_STATES, from_date=today.isoformat())
+            answer = t("count_orders", lang, n=len(orders), when=t("upcoming", lang)) if orders else t("no_orders", lang)
+        return {"intent": q.intent, "answer": answer, "orders": orders}
+
+    def _when_label(self, when: date | None, today: date, lang: str) -> str:
+        if when is None:
+            return t("upcoming", lang)
+        if when == today:
+            return t("today", lang)
+        if when == today + timedelta(days=1):
+            return t("tomorrow", lang)
+        return format_date(when)
+
+    def _pending(self) -> list[dict[str, Any]]:
+        orders = self.db.list_orders(states=["confirmed"], limit=500)
+        return [o for o in orders if not o["advance_paid"] and (o["fields"].get("advance") or {}).get("value")]
+
+    def digest(self, lang: str) -> dict[str, Any]:
+        tomorrow = self.settings.today() + timedelta(days=1)
+        deliveries = self.db.list_orders(states=OPEN_STATES, on_date=tomorrow.isoformat())
+        pending = self._pending()
+        return {
+            "text": t("digest", lang, n=len(deliveries), p=len(pending)),
+            "date": tomorrow.isoformat(),
+            "deliveries": deliveries,
+            "pending": pending,
+        }
+
+    # demo data
+    def seed(self) -> None:
+        if self.db.count_orders() or not self.settings.seed_demo_data:
+            return
+        now = self.settings.now_iso()
+        self.db.set_settings({**DEFAULT_SETTINGS, "business_name": "Riya's Home Bakery (demo)"})
+        samples = [
+            (
+                "Ramesh",
+                "9845000001",
+                "Bhaiya, Saturday ko do kilo chocolate cake chahiye, nahi nahi, dedh kilo, "
+                "address wahi Kuvempunagar wala, advance 500 kar dunga. Upar Happy Birthday Riya likhna, eggless.",
+            ),
+            (
+                "Kavya",
+                "9845000002",
+                "Namaskara, naanu Kavya, ondu kilo red velvet cake beku, naale sanje 6 gante, "
+                "Vijayanagar 2nd stage, advance 300.",
+            ),
+            (
+                "Sunita",
+                "9845000003",
+                "Didi kal se 2 tiffin chahiye, shaam 7 baje, address hai 12th cross Saraswathipuram, rate 120 rupaye per tiffin.",
+            ),
+        ]
+        for name, phone, text in samples:
+            c = self.db.create_customer(name, phone, now)
+            self.create_from_text(text, c["id"])
+        log.info("seeded demo data")
+
+
+def field_missing(f: dict[str, Any]) -> bool:
+    return f.get("status") == MISSING
+
+
+__all__ = ["OrderService", "NotFound", "Invalid", "Proposal"]
