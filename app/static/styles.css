@@ -117,7 +117,7 @@ textarea { min-height: 90px; resize: vertical; }
 mark { background: #ffe0b3; border-radius: 4px; padding: 0 2px; }
 
 .answer { font-size: 1.15rem; font-weight: 700; color: var(--navy); }
-.message { white-space: pre-wrap; background: #eef7ee; border-radius: 12px; padding: .75rem; font-family: inherit; }
+.message { white-space: pre-wrap; overflow-wrap: anywhere; background: #eef7ee; border-radius: 12px; padding: .75rem; font-family: inherit; }
 
 .toast {
   position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); background: var(--ink); color: #fff;

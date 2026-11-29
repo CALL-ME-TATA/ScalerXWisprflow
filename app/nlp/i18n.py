@@ -18,8 +18,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "kn": "ಆರ್ಡರ್ ಪಕ್ಕಾ. ಮೆಸೇಜ್ ರೆಡಿ.",
     },
     "count_orders": {
-        "en": "{n} orders for {when}.",
-        "hi": "{when} ke liye {n} orders hain.",
+        "en": "{n} {ow} for {when}.",
+        "hi": "{when} ke liye {n} {ow} hain.",
         "kn": "{when} {n} ಆರ್ಡರ್‌ಗಳಿವೆ.",
     },
     "no_orders": {"en": "No orders found.", "hi": "Koi order nahi mila.", "kn": "ಯಾವುದೇ ಆರ್ಡರ್ ಸಿಗಲಿಲ್ಲ."},
@@ -34,12 +34,12 @@ _STRINGS: dict[str, dict[str, str]] = {
         "kn": "{name} ಅವರ ಆರ್ಡರ್ ಸಿಗಲಿಲ್ಲ.",
     },
     "pending_payments": {
-        "en": "{n} orders have advance pending, ₹{total} in total.",
-        "hi": "{n} orders ka advance baaki hai, total ₹{total}.",
+        "en": "{n} {ow} with advance pending, ₹{total} in total.",
+        "hi": "{n} {ow} ka advance baaki hai, total ₹{total}.",
         "kn": "{n} ಆರ್ಡರ್‌ಗಳ ಮುಂಗಡ ಬಾಕಿ ಇದೆ, ಒಟ್ಟು ₹{total}.",
     },
     "no_pending": {"en": "No payments pending.", "hi": "Koi payment baaki nahi.", "kn": "ಯಾವುದೇ ಪೇಮೆಂಟ್ ಬಾಕಿ ಇಲ್ಲ."},
-    "search_results": {"en": "Found {n} matching orders.", "hi": "{n} orders mile.", "kn": "{n} ಆರ್ಡರ್‌ಗಳು ಸಿಕ್ಕವು."},
+    "search_results": {"en": "Found {n} matching {ow}.", "hi": "{n} {ow} mile.", "kn": "{n} ಆರ್ಡರ್‌ಗಳು ಸಿಕ್ಕವು."},
     "digest": {
         "en": "Tomorrow: {n} deliveries. {p} payments pending.",
         "hi": "Kal {n} delivery hain. {p} payment baaki hain.",
@@ -62,5 +62,7 @@ _STRINGS: dict[str, dict[str, str]] = {
 
 def t(key: str, lang: str = "en", **kwargs: object) -> str:
     lang = lang if lang in LANGS else "en"
+    if "n" in kwargs and "ow" not in kwargs:
+        kwargs["ow"] = "order" if kwargs["n"] == 1 else "orders"
     template = _STRINGS.get(key, {}).get(lang) or _STRINGS.get(key, {}).get("en") or key
     return template.format(**kwargs) if kwargs else template
