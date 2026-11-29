@@ -1,0 +1,151 @@
+# Pakka — *voice note aaya, order pakka*
+
+Pakka turns a customer's WhatsApp voice note into a confirmed, paid order, and lets the owner fix, reply and search **by speaking**.
+
+Built for home bakers, tiffin services, tailors and other micro-businesses in India that take orders as rambling, code-mixed voice notes in Hinglish or Kannada-English. Built for **India Runs on Voice** (Scaler × Wispr Flow), Small business track, by team **Dancing Burgers**.
+
+```
+"Saturday ko do kilo chocolate cake chahiye, nahi nahi, dedh kilo, address wahi Kuvempunagar wala, advance 500 kar dungi."
+                                              │
+                                              ▼
+ Item: chocolate cake · Quantity: 1.5 kg (corrected) · Date: Sat, 5 Dec · Address: Kuvempunagar · Advance: ₹500 · Time: missing
+```
+
+## Quick start
+
+```bash
+git clone https://github.com/CALL-ME-TATA/ScalerXWisprflow.git
+cd ScalerXWisprflow
+docker compose up --build
+```
+
+Open <http://localhost:3000>. No keys and no `.env` file are needed: the app starts with three demo orders. Typed or dictated notes, voice fixes, confirmations, UPI links and spoken questions all work without keys. Audio upload shows **"Speech key not set"** until you add a speech key (see [Configuration](#configuration)).
+
+## How it works
+
+1. **Share in.** Install Pakka on Android (browser menu → *Install app*). In WhatsApp, long-press a voice note → Share → Pakka. You can also upload or record audio, or dictate or paste the note as text.
+2. **Order card.** Pakka transcribes the note and fills in item, quantity, price, date, time, address, advance and notes.
+3. **Tap to hear.** Each detail plays the exact second it was said, so checking "1.5 kg" never means replaying the whole note.
+4. **Never guesses.** Missing details are marked *missing*. Numbers that two speech models disagree on are marked *check*. Spoken self-corrections ("do kilo, nahi nahi, dedh kilo") keep the final value.
+5. **Fix by voice.** "Time shaam 5 baje", "date Saturday nahi, Sunday hai". Pakka reads the change back ("Sahi hai?") and only applies it after you say yes.
+6. **Reply by voice.** Speak a reply in any style. Pakka adds the order summary and a UPI payment link, then opens WhatsApp with the message ready to send.
+7. **Ask by voice.** "Saturday ke kitne orders hain?", "Ramesh ka address kya tha?", "Kiska payment baaki hai?". The answer is read aloud.
+8. **Daily digest.** Tomorrow's deliveries and pending advances, read aloud.
+
+### Where Wispr Flow fits
+
+Every box where the owner speaks (fixes, replies, questions, new notes) is a plain text field, so **Wispr Flow's dictation works in all of them** on Android, iPhone, Mac and Windows, including Hinglish. If Flow isn't installed, the mic button next to each box uses the browser's own speech recognition. The team dictated the prototype prompt and specs through Wispr Flow.
+
+## Why voice comes first
+
+The orders already arrive as voice, and owners think in mixed Hindi, English and Kannada. The barrier is having to type the order into English forms, not the voice note itself. Pakka never asks the owner to type.
+
+## Design choices backed by research
+
+| Finding | Source | What Pakka does |
+| --- | --- | --- |
+| Whisper-large-v3 had about twice Sarvam Saaras v3's word error rate on real Hindi speech (26.4% vs 13.1%) | Vaani Benchmark, 2026 | Uses Sarvam Saaras for incoming notes |
+| From clean to very noisy audio, Whisper's error rate rose 34 points, IndicConformer's 3.7 | Vaani Benchmark, 2026 | IndicConformer can be plugged in as the second model (`SECOND_ASR=http`) |
+| English words inside Hindi raise errors for every system | Vaani Benchmark, 2026 | Code-mix output mode, spelling normalisation, cross-check |
+| Even human transcribers disagree on 6.6–13% of words | Vaani Benchmark, 2026 | Tap to hear every field; nothing is sent until the owner confirms |
+| Whisper invented text in 1.4% of clips, linked to long pauses | Koenecke et al., *Careless Whisper*, FAccT 2024 | Silence is trimmed before transcription; two models cross-check |
+| Code-mixed words have no fixed spelling | ICON 2022; COMI-LINGUA 2025 | Variant spellings are normalised before matching and search |
+
+## Architecture
+
+```
+Android share sheet / upload / record          Owner speaks (Wispr Flow or browser mic)
+            │                                                   │
+            ▼                                                   ▼
+  ffmpeg → 16 kHz WAV → silence trim → chunks ≤ 28 s      text fields (fix · reply · ask)
+            │                                                   │
+  Sarvam Saaras (code-mix, word timestamps)                     │
+  + second pass (translit or IndicConformer)                    │
+            │                                                   │
+            ▼                                                   ▼
+  Rule-based extractor (numbers, dates, corrections)  ← same engine parses spoken commands
+  + optional LLM (must quote its evidence)
+            │
+            ▼
+  Order card (fields ↔ audio timestamps) → SQLite + FTS5 → confirmation + UPI + WhatsApp link
+```
+
+| Layer | Choice |
+| --- | --- |
+| Web app | Installable PWA (HTML/CSS/JS, no build step), Web Share Target, service worker |
+| API | FastAPI (Python 3.12), background processing, rate limiting, security headers, optional access token |
+| Speech | Sarvam Saaras (incoming notes), Wispr Flow (owner input) |
+| Language engine | Own code: Hindi/Kannada/English number words, relative dates, times, self-corrections, addresses |
+| AI (optional) | Any OpenAI-compatible LLM; every value must cite the exact words it came from |
+| Storage | SQLite with WAL and FTS5 full-text search; Docker volume |
+
+## Configuration
+
+All settings are environment variables; every one is optional. Copy `.env.example` to `.env` to set them.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SARVAM_API_KEY` | – | Turns on audio notes (Sarvam speech to text) |
+| `SARVAM_MODEL` | `saaras:v3` | Sarvam model |
+| `SECOND_ASR` | `sarvam-translit` | Cross-check: `none`, `sarvam-translit` or `http` |
+| `SECOND_ASR_URL` | – | For `http`: endpoint returning `{"transcript": "..."}` (e.g. IndicConformer) |
+| `LLM_API_KEY` | – | Turns on AI extraction (OpenAI, Groq, OpenRouter, Together, local) |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible base URL |
+| `LLM_MODEL` | `gpt-4o-mini` | Model name |
+| `ACCESS_TOKEN` | – | Require a token when the app is on the internet |
+| `SEED_DEMO_DATA` | `true` | Add three sample orders on first start |
+| `TIMEZONE` | `Asia/Kolkata` | Used for "aaj", "kal", "parso" |
+
+Set your business name and UPI ID under **Settings** in the app.
+
+## Privacy and safety
+
+- Audio is processed only when the owner shares it, and the voice note is deleted once the order is confirmed, delivered or cancelled, unless the owner ticks *keep the voice note*.
+- Data stays in one SQLite file on your server. API keys stay server-side and are never sent to the browser.
+- Pakka never reads WhatsApp: notes come in through the share sheet, so there is no account access and no ban risk.
+- The LLM cannot invent values: anything it cannot quote from the transcript is dropped, and its numbers only flag disagreements.
+
+## API
+
+Interactive docs at `/api/docs`. Main endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/orders/audio` | Upload a voice note (multipart `file`), processed in the background |
+| `POST` | `/api/orders/text` | Create an order from typed or dictated text |
+| `POST` | `/share-target` | Android share sheet entry point |
+| `GET` | `/api/orders/{id}` | Order with fields, statuses and audio timestamps |
+| `GET` | `/api/orders/{id}/audio` | The voice note (supports seeking) |
+| `POST` | `/api/orders/{id}/command` | Parse a spoken fix and return a read-back, without saving |
+| `POST` | `/api/orders/{id}/apply` | Apply a confirmed fix |
+| `POST` | `/api/orders/{id}/confirm` | Confirmation message, UPI link and WhatsApp link |
+| `POST` | `/api/ask` | Spoken question → answer + orders |
+| `GET` | `/api/digest` | Tomorrow's deliveries and pending advances |
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+uvicorn app.main:app --reload --port 3000
+pytest          # language engine, API flow, audio pipeline with a mocked speech service
+ruff check .
+```
+
+Project layout:
+
+```
+app/
+  nlp/          tokens, numbers, dates, extract, commands, query, messages, i18n
+  audio.py      ffmpeg conversion, voice activity, chunking
+  asr.py        Sarvam client, second pass, timestamp handling
+  llm.py        optional OpenAI-compatible extraction with evidence checks
+  services.py   order workflow
+  main.py       FastAPI app, security middleware, share target
+  static/       PWA: index.html, app.js, styles.css, manifest, service worker
+tests/
+```
+
+## License
+
+MIT © 2026 Dancing Burgers
