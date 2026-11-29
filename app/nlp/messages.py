@@ -1,0 +1,100 @@
+"""Confirmation message, UPI payment link and WhatsApp share link."""
+
+from __future__ import annotations
+
+import re
+from datetime import date, time
+from typing import Any
+from urllib.parse import quote, urlencode
+
+from .dates import format_date, format_time
+
+VPA_RE = re.compile(r"^[A-Za-z0-9.\-_]{2,256}@[A-Za-z][A-Za-z0-9]{1,63}$")
+
+
+def valid_vpa(vpa: str | None) -> bool:
+    return bool(vpa and VPA_RE.match(vpa.strip()))
+
+
+def upi_link(vpa: str, payee: str, amount: float | None, note: str) -> str:
+    """NPCI UPI deep link. Opens any UPI app with the payee and amount filled in."""
+    params: dict[str, str] = {"pa": vpa.strip(), "pn": payee.strip()[:50] or "Pakka", "cu": "INR", "tn": note[:50]}
+    if amount and amount > 0:
+        params["am"] = f"{amount:.2f}"
+    return "upi://pay?" + urlencode(params, quote_via=lambda v, *_: quote(v, safe="@"))
+
+
+def whatsapp_link(message: str, phone: str | None = None) -> str:
+    digits = re.sub(r"\D", "", phone or "")
+    if len(digits) == 10:
+        digits = "91" + digits
+    base = f"https://wa.me/{digits}" if digits else "https://wa.me/"
+    return f"{base}?text={quote(message)}"
+
+
+def clean_reply(text: str) -> str:
+    """Tidy dictated text: collapse spaces, capitalise, end with punctuation."""
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    if not text:
+        return ""
+    text = text[0].upper() + text[1:]
+    if text[-1] not in ".!?":
+        text += "."
+    return text
+
+
+def _value(fields: dict[str, Any], key: str) -> Any:
+    f = fields.get(key) or {}
+    return f.get("value")
+
+
+def order_summary(fields: dict[str, Any], today: date | None = None) -> list[str]:
+    lines: list[str] = []
+    item = fields.get("item") or {}
+    qty = fields.get("quantity") or {}
+    if item.get("value") or qty.get("value"):
+        q = qty.get("display") if qty.get("value") else ""
+        it = item.get("display") if item.get("value") else ""
+        what = q if it and q.lower().endswith(str(it).lower()) else " ".join(x for x in [q, it] if x)
+        lines.append(f"Order: {what}")
+    d, tm = _value(fields, "delivery_date"), _value(fields, "delivery_time")
+    if d or tm:
+        when = []
+        if d:
+            when.append(format_date(date.fromisoformat(d), today))
+        if tm:
+            hh, mm = tm.split(":")
+            when.append(format_time(time(int(hh), int(mm))))
+        lines.append("Delivery: " + ", ".join(when))
+    if _value(fields, "address"):
+        lines.append(f"Address: {_value(fields, 'address')}")
+    notes = _value(fields, "notes")
+    if notes:
+        lines.append("Notes: " + ("; ".join(notes) if isinstance(notes, list) else str(notes)))
+    if _value(fields, "price"):
+        lines.append(f"Total: ₹{_value(fields, 'price'):g}")
+    if _value(fields, "advance"):
+        lines.append(f"Advance: ₹{_value(fields, 'advance'):g}")
+    return lines
+
+
+def build_confirmation(
+    *,
+    order_id: int,
+    fields: dict[str, Any],
+    reply: str,
+    business_name: str,
+    vpa: str | None,
+    customer_phone: str | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    lines = [clean_reply(reply)] if reply and reply.strip() else []
+    lines += [""] + order_summary(fields, today)
+    amount = _value(fields, "advance")
+    link = None
+    if valid_vpa(vpa):
+        link = upi_link(vpa or "", business_name, float(amount) if amount else None, f"Order {order_id}")
+        lines += ["", f"Pay {'₹' + format(float(amount), 'g') + ' ' if amount else ''}by UPI: {link}"]
+    lines += ["", f"- {business_name} (confirmed with Pakka)"]
+    message = "\n".join(lines).strip()
+    return {"message": message, "upi_link": link, "whatsapp_link": whatsapp_link(message, customer_phone)}
