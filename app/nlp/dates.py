@@ -169,7 +169,6 @@ PM_WORDS = {
     "ರಾತ್ರಿ",
     "dopahar",
     "dupahar",
-    "afternoon",
     "madhyahna",
     "दोपहर",
     "ಮಧ್ಯಾಹ್ನ",
