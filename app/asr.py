@@ -22,6 +22,7 @@ import httpx
 
 from .audio import AudioInfo, slice_wav, split_points
 from .config import Settings
+from .wispr import DictationContext, WisprClient, WisprError
 
 log = logging.getLogger("pakka.asr")
 
@@ -90,8 +91,8 @@ def estimate_words(text: str, start: float, end: float) -> list[Word]:
 
 class SarvamClient:
     def __init__(self, settings: Settings, client: httpx.Client | None = None):
-        if not settings.speech_enabled:
-            raise KeyNotSet("Speech key not set: add SARVAM_API_KEY to use audio notes")
+        if not settings.sarvam_enabled:
+            raise KeyNotSet("Sarvam key not set")
         self.settings = settings
         self.client = client or httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0))
 
@@ -156,22 +157,67 @@ class HttpASRClient:
         return Transcript(" ".join(texts).strip(), timing="estimated")
 
 
+# Wispr Flow takes up to 25 MB per request. Five minutes of 16 kHz WAV is about
+# 9.6 MB, or 12.8 MB as base64, so longer notes are sent in five-minute pieces.
+WISPR_CHUNK_SECONDS = 300.0
+
+
+class WisprNoteTranscriber:
+    """Customer voice notes through Wispr Flow.
+
+    Wispr Flow returns text without word timings, so word positions are spread
+    across the speech in each piece and the order's timing is marked estimated.
+    """
+
+    def __init__(self, settings: Settings, client: httpx.Client | None = None):
+        self.client = WisprClient(settings, client)
+
+    def transcribe(self, wav_path: Path, info: AudioInfo, lang: str = "hi", dictionary: list[str] | None = None) -> Transcript:
+        texts: list[str] = []
+        words: list[Word] = []
+        language = None
+        for start, end in split_points(info, WISPR_CHUNK_SECONDS):
+            ctx = DictationContext(purpose="customer_note", dictionary=dictionary or [])
+            try:
+                result = self.client.transcribe(slice_wav(wav_path, start, end), lang, ctx)
+            except WisprError as exc:
+                raise ASRError(str(exc)) from exc
+            if result.text:
+                texts.append(result.text)
+                words.extend(estimate_words(result.text, start, end))
+            language = language or result.detected_language
+        return Transcript(" ".join(texts), words, language, timing="estimated")
+
+
+def transcribe_with(
+    mode: str,
+    settings: Settings,
+    wav_path: Path,
+    info: AudioInfo,
+    lang: str = "hi",
+    dictionary: list[str] | None = None,
+) -> Transcript:
+    """Run one engine: wispr | sarvam | sarvam-translit | http."""
+    if mode == "wispr":
+        return WisprNoteTranscriber(settings).transcribe(wav_path, info, lang, dictionary)
+    if mode == "sarvam":
+        return SarvamClient(settings).transcribe(wav_path, info)
+    if mode == "sarvam-translit":
+        return SarvamClient(settings).transcribe(wav_path, info, mode="translit")
+    if mode == "http" and settings.second_asr_url:
+        return HttpASRClient(settings.second_asr_url).transcribe(wav_path, info)
+    raise KeyNotSet("No speech key set: add WISPR_API_KEY or SARVAM_API_KEY to use audio notes")
+
+
 def second_pass(
-    settings: Settings, wav_path: Path, info: AudioInfo, primary: SarvamClient, dictionary: list[str] | None = None
+    settings: Settings, wav_path: Path, info: AudioInfo, lang: str = "hi", dictionary: list[str] | None = None
 ) -> Transcript | None:
     """Best effort: a failure here never blocks the order, it only skips the cross-check."""
     mode = settings.second_asr_mode
+    if mode == "none":
+        return None
     try:
-        if mode == "wispr" and settings.wispr_enabled:
-            from .wispr import DictationContext, WisprClient
-
-            wav = slice_wav(wav_path, info.speech_start, info.speech_end)
-            ctx = DictationContext(purpose="customer_note", dictionary=dictionary or [])
-            return Transcript(WisprClient(settings).transcribe(wav, "hi", ctx).text, timing="estimated")
-        if mode == "sarvam-translit":
-            return primary.transcribe(wav_path, info, mode="translit")
-        if mode == "http" and settings.second_asr_url:
-            return HttpASRClient(settings.second_asr_url).transcribe(wav_path, info)
+        return transcribe_with(mode, settings, wav_path, info, lang, dictionary)
     except Exception as exc:  # noqa: BLE001 - cross-check must never fail the order
         log.warning("second transcription skipped: %s", exc)
     return None

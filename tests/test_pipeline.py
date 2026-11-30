@@ -9,9 +9,13 @@ import httpx
 import pytest
 
 from app.asr import SarvamClient
+from app.audio import ffmpeg_available
 from app.config import Settings
 from app.db import Database
 from app.services import OrderService
+
+# The pipeline converts audio with ffmpeg; skip on machines without it (CI installs it).
+pytestmark = pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not installed")
 
 TRANSCRIPT = "Saturday ko do kilo chocolate cake, nahi nahi, dedh kilo, shaam 5 baje"
 
@@ -87,3 +91,117 @@ def test_audio_order_pipeline(tmp_path, monkeypatch, alt, expect_status):
 
     service.confirm(oid, "ok", "en")
     assert not Path(order["audio_path"]).exists()  # voice note deleted after confirming
+
+
+# ---------------------------------------------------------------- Wispr Flow as the main transcriber
+WISPR_TEXT = "Saturday ko do kilo chocolate cake, nahi nahi, dedh kilo, shaam 5 baje"
+wispr_requests: list[dict] = []
+
+
+def _wispr_transport(text: str):
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        wispr_requests.append(_json.loads(request.content))
+        return httpx.Response(200, json={"id": "x", "text": text, "detected_language": "hi", "total_time": 300})
+
+    return httpx.MockTransport(handler)
+
+
+def _service(tmp_path, **kw):
+    settings = Settings(data_dir=tmp_path, seed_demo_data=False, **kw)
+    settings.audio_dir.mkdir(parents=True, exist_ok=True)
+    db = Database(settings.db_path)
+    db.init()
+    return settings, db, OrderService(settings, db)
+
+
+def _patch_wispr(monkeypatch, text=WISPR_TEXT):
+    from app.wispr import WisprClient
+
+    original = WisprClient.__init__
+
+    def patched(self, settings, client=None):
+        original(self, settings, httpx.Client(transport=_wispr_transport(text)))
+
+    monkeypatch.setattr(WisprClient, "__init__", patched)
+    wispr_requests.clear()
+
+
+def _run(tmp_path, service, db):
+    src = tmp_path / "note.wav"
+    _speech_like(src)
+    oid = service.create_from_audio(service.store_upload("note.wav", src.read_bytes()), None)
+    service.process_audio(oid)
+    return db.get_order(oid)
+
+
+def test_wispr_key_alone_turns_on_audio_notes(tmp_path, monkeypatch):
+    settings, db, service = _service(tmp_path, wispr_api_key="wk")
+    assert settings.speech_enabled and settings.primary_asr_mode == "wispr" and settings.second_asr_mode == "none"
+    _patch_wispr(monkeypatch)
+    order = _run(tmp_path, service, db)
+    assert order["state"] == "draft", order.get("error")
+    assert order["asr"] == "wispr"
+    assert order["timing"] == "estimated"  # Wispr gives no word timings
+    q = order["fields"]["quantity"]
+    assert q["value"] == {"amount": 1.5, "unit": "kg"} and q["t_start"] is not None
+    assert order["process_ms"] is not None
+    # The business dictionary and language go to Wispr Flow
+    body = wispr_requests[0]
+    assert body["language"] == ["hi", "en"]
+    assert "Pakka" in body["context"]["dictionary_context"]
+
+
+def test_wispr_uses_app_language_for_customer_notes(tmp_path, monkeypatch):
+    settings, db, service = _service(tmp_path, wispr_api_key="wk")
+    service.update_settings({"language": "kn"})
+    _patch_wispr(monkeypatch, "ondu kilo cake naale")
+    _run(tmp_path, service, db)
+    assert wispr_requests[0]["language"] == ["kn", "en"]
+
+
+@pytest.mark.parametrize(
+    "sarvam_text,expect_status",
+    [
+        ("Saturday ko do kilo chocolate cake nahi nahi dedh kilo shaam 5 baje", "ok"),
+        ("Saturday ko do kilo chocolate cake nahi nahi dhai kilo shaam 5 baje", "check"),
+    ],
+)
+def test_wispr_primary_with_sarvam_cross_check_and_timestamps(tmp_path, monkeypatch, sarvam_text, expect_status):
+    settings, db, service = _service(tmp_path, wispr_api_key="wk", sarvam_api_key="sk")
+    assert settings.primary_asr_mode == "wispr" and settings.second_asr_mode == "sarvam"
+    _patch_wispr(monkeypatch)
+    global TRANSCRIPT
+    original_transcript = TRANSCRIPT
+    TRANSCRIPT = sarvam_text
+    try:
+        original_init = SarvamClient.__init__
+
+        def patched(self, s, client=None):
+            original_init(self, s, httpx.Client(transport=_mock_transport(sarvam_text)))
+
+        monkeypatch.setattr(SarvamClient, "__init__", patched)
+        order = _run(tmp_path, service, db)
+    finally:
+        TRANSCRIPT = original_transcript
+    assert order["state"] == "draft", order.get("error")
+    assert order["asr"] == "wispr+sarvam"
+    assert order["transcript"] == WISPR_TEXT and order["transcript_alt"] == sarvam_text
+    assert order["fields"]["quantity"]["status"] == expect_status
+    if expect_status == "ok":
+        assert order["timing"] == "exact"  # seconds come from Sarvam's word timestamps
+
+
+def test_wispr_failure_marks_order_failed(tmp_path, monkeypatch):
+    from app.wispr import WisprClient
+
+    settings, db, service = _service(tmp_path, wispr_api_key="wk")
+    original = WisprClient.__init__
+
+    def patched(self, s, client=None):
+        original(self, s, httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(401))))
+
+    monkeypatch.setattr(WisprClient, "__init__", patched)
+    order = _run(tmp_path, service, db)
+    assert order["state"] == "failed" and "rejected" in order["error"]

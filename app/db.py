@@ -9,7 +9,24 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# Each migration moves the database up one version. SCHEMA above is version 1;
+# a new database runs SCHEMA and then every migration, an old one only the missing ones.
+MIGRATIONS: dict[int, list[str]] = {
+    2: [
+        "ALTER TABLE orders ADD COLUMN asr TEXT",  # engines used, e.g. "wispr+sarvam"
+        "ALTER TABLE orders ADD COLUMN items TEXT",  # line items: [{item, quantity, unit_price, total, ...}]
+        "ALTER TABLE orders ADD COLUMN payments TEXT",  # [{amount, method, source, at, confirmed}]
+        "ALTER TABLE orders ADD COLUMN pay_token TEXT",  # unguessable id for the public pay page
+        "ALTER TABLE orders ADD COLUMN parent_id INTEGER REFERENCES orders(id) ON DELETE SET NULL",
+        "ALTER TABLE orders ADD COLUMN followup TEXT",  # suggested open order for a follow-up note
+        "ALTER TABLE orders ADD COLUMN recurrence TEXT",  # {"days": [0..6], "label": "..."}
+        "ALTER TABLE orders ADD COLUMN process_ms INTEGER",  # share-to-card time, shown to the owner
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_pay_token ON orders(pay_token)",
+        "CREATE INDEX IF NOT EXISTS idx_orders_parent ON orders(parent_id)",
+    ],
+}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -55,7 +72,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS orders_fts USING fts5(
 );
 """
 
-JSON_COLUMNS = {"fields", "words"}
+JSON_COLUMNS = {"fields", "words", "items", "payments", "followup", "recurrence"}
+JSON_DEFAULTS: dict[str, Any] = {"fields": {}, "words": [], "items": [], "payments": [], "followup": None, "recurrence": None}
 
 
 class Database:
@@ -82,6 +100,11 @@ class Database:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
+            row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            version = int(row["value"]) if row else 1
+            for v in range(version + 1, SCHEMA_VERSION + 1):
+                for stmt in MIGRATIONS.get(v, []):
+                    conn.execute(stmt)
             conn.execute(
                 "INSERT INTO meta(key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (str(SCHEMA_VERSION),),
@@ -94,7 +117,7 @@ class Database:
             return None
         d = dict(row)
         for col in JSON_COLUMNS:
-            d[col] = json.loads(d[col]) if d.get(col) else ({} if col == "fields" else [])
+            d[col] = json.loads(d[col]) if d.get(col) else JSON_DEFAULTS[col]
         d["advance_paid"] = bool(d["advance_paid"])
         d["keep_audio"] = bool(d["keep_audio"])
         return d

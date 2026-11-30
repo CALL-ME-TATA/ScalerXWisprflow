@@ -8,6 +8,7 @@ services:
       # All optional. The app starts and works without any of them.
       WISPR_API_KEY: ${WISPR_API_KEY:-}
       WISPR_LANGUAGES: ${WISPR_LANGUAGES:-}
+      PRIMARY_ASR: ${PRIMARY_ASR:-wispr}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       SARVAM_MODEL: ${SARVAM_MODEL:-saaras:v3}
       SECOND_ASR: ${SECOND_ASR:-auto}

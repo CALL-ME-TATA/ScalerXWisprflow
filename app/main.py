@@ -147,13 +147,14 @@ def config(request: Request) -> dict[str, Any]:
         "speech": s.speech_enabled,
         "speech_message": None
         if s.speech_enabled
-        else "Speech key not set: audio notes are off. Typed or dictated notes still work.",
+        else "Audio notes are off: add a Wispr Flow key (WISPR_API_KEY). Typed or dictated notes still work.",
         "wispr": s.wispr_enabled,
         "wispr_message": None
         if s.wispr_enabled
         else "Wispr Flow key not set: use the Wispr Flow app or the browser mic to dictate.",
         "llm": s.llm_enabled,
-        "second_asr": s.second_asr_mode if s.speech_enabled else "none",
+        "primary_asr": s.primary_asr_mode,
+        "second_asr": s.second_asr_mode,
         "max_dictation_seconds": s.max_dictation_seconds,
         "ffmpeg": ffmpeg_available(),
         "auth_required": s.auth_enabled,
@@ -224,7 +225,7 @@ def create_text_order(body: TextNoteIn, service: OrderService = Depends(svc)) ->
 
 async def _accept_audio(service: OrderService, background: BackgroundTasks, file: UploadFile, customer_id: int | None) -> int:
     if not service.settings.speech_enabled:
-        raise HTTPException(503, "Speech key not set: add SARVAM_API_KEY to use audio notes, or dictate the note as text")
+        raise HTTPException(503, "Audio notes are off: add a Wispr Flow key (WISPR_API_KEY), or dictate the note as text")
     limit = service.settings.max_upload_mb * 1024 * 1024
     content = await file.read(limit + 1)
     if len(content) > limit:

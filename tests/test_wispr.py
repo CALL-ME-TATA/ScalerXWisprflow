@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.audio import analyse
+from app.audio import analyse, ffmpeg_available
 from app.config import Settings, get_settings
 from app.wispr import DictationContext, WisprClient, WisprError, WisprKeyNotSet
 
@@ -119,6 +119,10 @@ def test_dictate_endpoint_without_key(client, monkeypatch, tmp_path):
         assert r.status_code == 503 and "Wispr Flow key not set" in r.json()["detail"]
 
 
+needs_ffmpeg = pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not installed")
+
+
+@needs_ffmpeg
 def test_dictate_endpoint_with_context(client, monkeypatch, tmp_path, wispr_mock):
     monkeypatch.setenv("WISPR_API_KEY", "wk_live")
     with client() as c:
@@ -142,6 +146,7 @@ def test_dictate_endpoint_with_context(client, monkeypatch, tmp_path, wispr_mock
         assert not list((tmp_path / "audio").glob("*"))
 
 
+@needs_ffmpeg
 def test_dictate_rejects_silence(client, monkeypatch, tmp_path, wispr_mock):
     monkeypatch.setenv("WISPR_API_KEY", "wk_live")
     silent = tmp_path / "s.wav"

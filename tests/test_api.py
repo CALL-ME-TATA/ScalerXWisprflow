@@ -29,7 +29,8 @@ def client(tmp_path, monkeypatch):
 def test_starts_without_keys(client):
     assert client.get("/api/health").json()["status"] == "ok"
     cfg = client.get("/api/config").json()
-    assert cfg["speech"] is False and "key not set" in cfg["speech_message"].lower()
+    assert cfg["speech"] is False and "wispr_api_key" in cfg["speech_message"].lower()
+    assert cfg["primary_asr"] == "none" and cfg["second_asr"] == "none"
     page = client.get("/")
     assert page.status_code == 200 and "Pakka" in page.text
     assert client.get("/manifest.webmanifest").json()["share_target"]["action"] == "/share-target"
@@ -37,7 +38,7 @@ def test_starts_without_keys(client):
 
 def test_audio_without_key_says_key_not_set(client):
     r = client.post("/api/orders/audio", files={"file": ("a.ogg", b"x" * 500, "audio/ogg")})
-    assert r.status_code == 503 and "key not set" in r.json()["detail"].lower()
+    assert r.status_code == 503 and "audio notes are off" in r.json()["detail"].lower()
 
 
 def test_full_text_flow(client):
@@ -138,3 +139,26 @@ def test_convert_to_wav(tmp_path):
     out = tmp_path / "out.wav"
     convert_to_wav(src, out, 600)
     assert analyse(out).voiced_seconds > 1.5
+
+
+def test_old_database_is_migrated_without_losing_orders(tmp_path):
+    import sqlite3
+
+    from app.db import SCHEMA, SCHEMA_VERSION, Database
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA)
+    conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '1')")
+    conn.execute(
+        "INSERT INTO orders(state, source, transcript, created_at, updated_at) VALUES ('draft', 'text', 'ek cake', 'x', 'x')"
+    )
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    db.init()
+    db.init()  # running again is a no-op
+    order = db.get_order(1)
+    assert order["transcript"] == "ek cake" and order["items"] == [] and order["payments"] == []
+    with db.connect() as c:
+        assert c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(SCHEMA_VERSION)

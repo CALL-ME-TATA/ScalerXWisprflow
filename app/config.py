@@ -32,8 +32,11 @@ class Settings(BaseSettings):
     wispr_languages: str | None = None  # e.g. "hi,en"; default follows the app language
     max_dictation_seconds: int = 120
 
-    # Second transcription for the cross-check: auto | none | wispr | sarvam-translit | http
-    # auto = Wispr Flow if its key is set, otherwise Sarvam in transliteration mode
+    # Who transcribes incoming customer notes first: wispr | sarvam.
+    # Wispr Flow is the default; Sarvam is used when it is the only key set.
+    primary_asr: str = "wispr"
+    # Second transcription for the cross-check: auto | none | wispr | sarvam | sarvam-translit | http
+    # auto = the other engine when its key is set (Sarvam also supplies word timestamps)
     second_asr: str = "auto"
     second_asr_url: str | None = None  # e.g. a self-hosted IndicConformer endpoint returning {"transcript": "..."}
 
@@ -59,7 +62,7 @@ class Settings(BaseSettings):
         return self.data_dir / "pakka.db"
 
     @property
-    def speech_enabled(self) -> bool:
+    def sarvam_enabled(self) -> bool:
         return bool(self.sarvam_api_key and self.sarvam_api_key.get_secret_value().strip())
 
     @property
@@ -67,10 +70,37 @@ class Settings(BaseSettings):
         return bool(self.wispr_api_key and self.wispr_api_key.get_secret_value().strip())
 
     @property
+    def speech_enabled(self) -> bool:
+        """Audio notes work with either key: Wispr Flow alone is enough."""
+        return self.wispr_enabled or self.sarvam_enabled
+
+    @property
+    def primary_asr_mode(self) -> str:
+        if self.primary_asr == "sarvam" and self.sarvam_enabled:
+            return "sarvam"
+        if self.wispr_enabled:
+            return "wispr"
+        if self.sarvam_enabled:
+            return "sarvam"
+        return "none"
+
+    @property
     def second_asr_mode(self) -> str:
-        if self.second_asr == "auto":
+        primary = self.primary_asr_mode
+        if self.second_asr != "auto":
+            mode = self.second_asr
+            ok = {
+                "wispr": self.wispr_enabled and primary != "wispr",
+                "sarvam": self.sarvam_enabled and primary != "sarvam",
+                "sarvam-translit": self.sarvam_enabled,
+                "http": bool(self.second_asr_url),
+            }.get(mode, False)
+            return mode if ok else "none"
+        if primary == "wispr":
+            return "sarvam" if self.sarvam_enabled else "none"
+        if primary == "sarvam":
             return "wispr" if self.wispr_enabled else "sarvam-translit"
-        return self.second_asr
+        return "none"
 
     @property
     def llm_enabled(self) -> bool:

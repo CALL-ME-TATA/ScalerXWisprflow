@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 from dataclasses import asdict
 from datetime import date, timedelta
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import audio
-from .asr import ASRError, SarvamClient, Transcript, Word, second_pass
+from .asr import ASRError, Transcript, Word, second_pass, transcribe_with
 from .config import Settings
 from .db import Database
 from .llm import llm_extract, merge
@@ -69,6 +70,36 @@ def align(fields: dict[str, Field], transcript: str, words: list[Word], duration
             f.t_end = round(duration * f.end / len(transcript), 2)
 
 
+def place_in_audio(
+    fields: dict[str, Field],
+    primary: Transcript,
+    alt: Transcript | None,
+    alt_ex: Any,
+    duration: float,
+) -> str:
+    """Give each field its audio seconds. Returns "exact" or "estimated".
+
+    Wispr Flow gives text without timings. When the second transcript has real word
+    timestamps (Sarvam), a field takes its seconds from the same field found in that
+    transcript; anything else is placed by its estimated position.
+    """
+    align(fields, primary.text, primary.words, duration)
+    if primary.timing == "exact":
+        return "exact"
+    if alt is None or alt_ex is None or alt.timing != "exact":
+        return "estimated"
+    align(alt_ex.fields, alt.text, alt.words, duration)
+    placed = 0
+    for key, f in fields.items():
+        other = alt_ex.fields.get(key)
+        if f.start is None or other is None or other.t_start is None:
+            continue
+        f.t_start, f.t_end = other.t_start, other.t_end
+        placed += 1
+    located = [f for f in fields.values() if f.start is not None]
+    return "exact" if located and placed == len(located) else "estimated"
+
+
 # ---------------------------------------------------------------- service
 class OrderService:
     def __init__(self, settings: Settings, db: Database):
@@ -97,6 +128,10 @@ class OrderService:
         d = (fields.get("delivery_date") or {}).get("value")
         tm = (fields.get("delivery_time") or {}).get("value")
         return {"delivery_date": d, "delivery_time": tm}
+
+    def _order_extras(self, data: dict[str, Any], ex: Any) -> dict[str, Any]:
+        """Columns derived from an extraction besides the fields (line items, recurrence, payments)."""
+        return {}
 
     def _extract(self, text: str, today: date) -> dict[str, Field]:
         ex = extract(text, today)
@@ -152,7 +187,13 @@ class OrderService:
         )
 
     def process_audio(self, order_id: int) -> None:
-        """Runs in the background after an upload."""
+        """Runs in the background after an upload.
+
+        Wispr Flow transcribes the note first, with the business's names and areas as
+        context. When a Sarvam key is set, Sarvam transcribes it too: numbers the two
+        disagree on are flagged, and Sarvam's word timestamps place each field in the audio.
+        """
+        started = time.monotonic()
         order = self._get(order_id)
         src = Path(order["audio_path"])
         wav = src.with_suffix(".wav") if src.suffix != ".wav" else src.with_name(src.stem + "_16k.wav")
@@ -172,20 +213,24 @@ class OrderService:
             if info.voiced_seconds < self.settings.min_voiced_seconds:
                 self.db.update_order(order_id, now(), state="unclear", error="Audio not clear: almost no speech found")
                 return
-            client = SarvamClient(self.settings)
-            primary: Transcript = client.transcribe(wav, info)
+            lang = self.app_settings().get("language") or "hi"
+            dictionary = self.dictionary()
+            primary_mode = self.settings.primary_asr_mode
+            primary: Transcript = transcribe_with(primary_mode, self.settings, wav, info, lang, dictionary)
             if not primary.text.strip():
                 self.db.update_order(order_id, now(), state="unclear", error="No words were recognised")
                 return
             today = self.settings.today()
             ex = extract(primary.text, today)
-            alt = second_pass(self.settings, wav, info, client, self.dictionary())
-            if alt and alt.text.strip():
-                ex = merge_cross_check(ex, extract(alt.text, today))
+            alt = second_pass(self.settings, wav, info, lang, dictionary)
+            alt_ex = extract(alt.text, today) if alt and alt.text.strip() else None
+            if alt_ex:
+                ex = merge_cross_check(ex, alt_ex)
             if self.settings.llm_enabled:
                 ex = merge(ex, llm_extract(self.settings, primary.text, today))
-            align(ex.fields, primary.text, primary.words, info.seconds)
+            timing = place_in_audio(ex.fields, primary, alt, alt_ex, info.seconds)
             data = {k: asdict(f) for k, f in ex.fields.items()}
+            engines = primary_mode + (f"+{self.settings.second_asr_mode}" if alt else "")
             self.db.update_order(
                 order_id,
                 now(),
@@ -195,8 +240,11 @@ class OrderService:
                 language=primary.language,
                 fields=data,
                 words=[asdict(w) for w in primary.words],
-                timing=primary.timing,
+                timing=timing,
+                asr=engines,
                 error=None,
+                process_ms=int((time.monotonic() - started) * 1000),
+                **self._order_extras(data, ex),
                 **self._denormalise(data),
             )
         except (audio.AudioError, ASRError) as exc:

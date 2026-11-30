@@ -41,6 +41,8 @@ const I18N = {
     play_note: "Play the whole note",
     said: "What the customer said",
     tap_hint: "Tap a line to hear where it was said.",
+    timing_estimated: "Positions in the audio are estimated. Play around each point to check.",
+    heard_by: "Heard by",
     step_ask: "Ask the customer",
     step_fix: "Fix anything by voice",
     step_confirm: "Confirm and reply",
@@ -130,6 +132,8 @@ const I18N = {
     play_note: "Poora note suno",
     said: "Customer ne kya kaha",
     tap_hint: "Line par tap karke suniye ki kahan kaha tha.",
+    timing_estimated: "Audio mein jagah andaaze se hai. Aas-paas sunkar check kijiye.",
+    heard_by: "Kisne suna",
     step_ask: "Customer se poochho",
     step_fix: "Bolkar badlo",
     step_confirm: "Pakka karo aur reply bhejo",
@@ -219,6 +223,8 @@ const I18N = {
     play_note: "ಪೂರ್ತಿ ನೋಟ್ ಕೇಳಿ",
     said: "ಗ್ರಾಹಕರು ಹೇಳಿದ್ದು",
     tap_hint: "ಸಾಲಿನ ಮೇಲೆ ಒತ್ತಿ ಕೇಳಿ.",
+    timing_estimated: "ಆಡಿಯೋದಲ್ಲಿನ ಸ್ಥಾನ ಅಂದಾಜು. ಸುತ್ತಮುತ್ತ ಕೇಳಿ ಪರಿಶೀಲಿಸಿ.",
+    heard_by: "ಕೇಳಿದ್ದು",
     step_ask: "ಗ್ರಾಹಕರನ್ನು ಕೇಳಿ",
     step_fix: "ಮಾತಿನಲ್ಲಿ ಬದಲಿಸಿ",
     step_confirm: "ಪಕ್ಕಾ ಮಾಡಿ, ಉತ್ತರಿಸಿ",
@@ -1368,9 +1374,24 @@ async function viewOrder(root, id) {
 
   if (o.transcript) {
     said.append(
+      ...[
       h("h2", {}, tr("said")),
       transcriptView(o.transcript, null),
       h("p", { class: "hint", style: "margin-top:.5rem" }, tr("tap_hint")),
+      player && o.timing === "estimated"
+        ? h("p", { class: "hint" }, tr("timing_estimated"))
+        : null,
+      o.asr
+        ? h(
+            "p",
+            { class: "hint" },
+            `${tr("heard_by")}: ${o.asr
+              .split("+")
+              .map((e) => ({ wispr: "Wispr Flow", sarvam: "Sarvam Saaras", "sarvam-translit": "Sarvam", http: "IndicConformer" })[e] || e)
+              .join(" + ")}`,
+          )
+        : null,
+      ].filter(Boolean),
     );
     if (player)
       said.append(
@@ -1875,10 +1896,15 @@ async function viewSettings(root) {
           line(
             "Customer voice notes",
             cfg.speech,
-            "On (Sarvam Saaras)",
-            "Off: key not set",
+            cfg.primary_asr === "sarvam" ? "On (Sarvam Saaras)" : "On (Wispr Flow)",
+            "Off: add a Wispr Flow key",
           ),
-          line("Cross-check", cfg.second_asr !== "none", cfg.second_asr, "Off"),
+          line(
+            "Cross-check and timestamps",
+            cfg.second_asr !== "none",
+            cfg.second_asr === "sarvam" ? "Sarvam Saaras" : cfg.second_asr,
+            "Off: add a Sarvam key",
+          ),
           line("AI extraction", cfg.llm, "On", "Rules only"),
           line("Version", true, cfg.version, cfg.version),
         ),

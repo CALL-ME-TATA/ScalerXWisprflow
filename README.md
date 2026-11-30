@@ -34,15 +34,12 @@ Open <http://localhost:3000>. No keys and no `.env` file are needed: the app sta
 
 ### Where Wispr Flow fits
 
-Wispr Flow handles everything the owner says.
+Wispr Flow is Pakka's main transcriber, for the customer's notes and for everything the owner says. **One Wispr Flow key is enough** to run the whole app.
 
-- **Wispr Flow API (when `WISPR_API_KEY` is set).** The mic button next to every voice box (fix, reply, ask, new note) records the owner and sends the audio to the Wispr Flow voice interface API with business context:
-  - `dictionary_context`: the owner's customer names, delivery areas and items, so names like "Kuvempunagar" are spelt right;
-  - `textbox_contents`: what is already in the box, for casing and punctuation;
-  - `conversation`: when replying, the customer's own note, so the reply fits that chat;
-  - `language`: follows the app language (Hinglish → `hi, en`; Kannada → `kn, en`).
-- **Second ear.** With a Wispr key, Wispr Flow also transcribes each incoming customer note as the cross-check against Sarvam (`SECOND_ASR=auto`). Numbers the two disagree on are flagged for the owner.
-- **No key.** Every voice box is a plain text field, so the Wispr Flow app's own dictation (Android, iPhone, Mac, Windows, including Hinglish) types straight into it, and the mic button falls back to the browser's speech recognition.
+- **Incoming customer notes.** Every shared voice note is transcribed by the Wispr Flow API with the business's customer names, delivery areas and items as `dictionary_context` and the app language as `language` (Hinglish → `hi, en`; Kannada → `kn, en`). Notes longer than five minutes are sent in pieces to stay under Wispr's 25 MB limit.
+- **The owner's speech.** The mic in every voice box (fix, reply, ask, new note) sends the recording to Wispr Flow with the same dictionary, what is already in the box as `textbox_contents`, and, for replies, the customer's own note as `conversation`, so the reply fits that chat.
+- **Optional second ear (`SARVAM_API_KEY`).** With a Sarvam key, Sarvam Saaras transcribes each note as well. Numbers the two engines disagree on are flagged for the owner, and Sarvam's word timestamps give tap-to-hear exact positions. Without it, positions in the audio are estimated and the order says so.
+- **No key at all.** Every voice box is a plain text field, so the Wispr Flow app's own dictation (Android, iPhone, Mac, Windows, including Hinglish) types straight into it, and the mic button falls back to the browser's speech recognition. Audio notes stay off until a key is set.
 
 The team dictated the prototype prompt and specs through Wispr Flow.
 
@@ -58,7 +55,7 @@ The orders already arrive as voice, and owners think in mixed Hindi, English and
 
 | Finding | Source | What Pakka does |
 | --- | --- | --- |
-| Whisper-large-v3 had about twice Sarvam Saaras v3's word error rate on real Hindi speech (26.4% vs 13.1%) | Vaani Benchmark, 2026 | Uses Sarvam Saaras for incoming notes |
+| Whisper-large-v3 had about twice Sarvam Saaras v3's word error rate on real Hindi speech (26.4% vs 13.1%) | Vaani Benchmark, 2026 | Never relies on plain Whisper; Sarvam Saaras is the optional second ear (Wispr Flow was not in this benchmark) |
 | From clean to very noisy audio, Whisper's error rate rose 34 points, IndicConformer's 3.7 | Vaani Benchmark, 2026 | IndicConformer can be plugged in as the second model (`SECOND_ASR=http`) |
 | English words inside Hindi raise errors for every system | Vaani Benchmark, 2026 | Code-mix output mode, spelling normalisation, cross-check |
 | Even human transcribers disagree on 6.6–13% of words | Vaani Benchmark, 2026 | Tap to hear every field; nothing is sent until the owner confirms |
@@ -72,8 +69,8 @@ The orders already arrive as voice, and owners think in mixed Hindi, English and
             │                                                   │
  ffmpeg → 16 kHz WAV → silence trim → ≤28 s chunks     mic → Wispr Flow API
             │                                          (dictionary: customer names, areas;
- Sarvam Saaras (code-mix, word timestamps)              conversation: the customer's note)
- + second ear: Wispr Flow API / IndicConformer                  │
+ Wispr Flow API (dictionary, app language)             conversation: the customer's note)
+ + optional Sarvam Saaras: cross-check, word timestamps         │
             │                                                   │
             ▼                                                   ▼
  Rule-based extractor: numbers, dates, corrections  ◄──  same engine parses spoken fixes
@@ -87,7 +84,7 @@ The orders already arrive as voice, and owners think in mixed Hindi, English and
 | --- | --- |
 | Web app | Installable PWA (HTML/CSS/JS, no build step), Web Share Target, service worker |
 | API | FastAPI (Python 3.12), background processing, rate limiting, security headers, optional access token |
-| Speech | Wispr Flow API (owner's speech, second ear), Sarvam Saaras (incoming customer notes) |
+| Speech | Wispr Flow API (incoming notes and the owner's speech); optional Sarvam Saaras (cross-check and word timestamps) |
 | Language engine | Own code: Hindi/Kannada/English number words, relative dates, times, self-corrections, addresses |
 | AI (optional) | Any OpenAI-compatible LLM; every value must cite the exact words it came from |
 | Storage | SQLite with WAL and FTS5 full-text search; Docker volume |
@@ -98,11 +95,12 @@ All settings are environment variables; every one is optional. Copy `.env.exampl
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `WISPR_API_KEY` | – | Wispr Flow API dictation for the owner, and the second ear for customer notes |
+| `WISPR_API_KEY` | – | Turns on audio notes and Wispr Flow dictation. The only key Pakka needs |
 | `WISPR_LANGUAGES` | – | Override the languages sent to Wispr Flow, e.g. `hi,en` |
-| `SARVAM_API_KEY` | – | Turns on audio notes (Sarvam speech to text) |
+| `PRIMARY_ASR` | `wispr` | Main transcriber for customer notes: `wispr` or `sarvam` |
+| `SARVAM_API_KEY` | – | Optional second ear: cross-check plus exact word timestamps |
 | `SARVAM_MODEL` | `saaras:v3` | Sarvam model |
-| `SECOND_ASR` | `auto` | Cross-check: `auto` (Wispr if keyed, else Sarvam translit), `wispr`, `sarvam-translit`, `http`, `none` |
+| `SECOND_ASR` | `auto` | Cross-check: `auto` (the other engine when keyed), `sarvam`, `wispr`, `sarvam-translit`, `http`, `none` |
 | `SECOND_ASR_URL` | – | For `http`: endpoint returning `{"transcript": "..."}` (e.g. IndicConformer) |
 | `LLM_API_KEY` | – | Turns on AI extraction (OpenAI, Groq, OpenRouter, Together, local) |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible base URL |
@@ -154,7 +152,7 @@ Project layout:
 app/
   nlp/          tokens, numbers, dates, extract, commands, query, messages, i18n
   audio.py      ffmpeg conversion, voice activity, chunking
-  asr.py        Sarvam client, second pass, timestamp handling
+  asr.py        Wispr Flow and Sarvam note transcription, second pass, timestamps
   wispr.py      Wispr Flow voice interface API client with business context
   llm.py        optional OpenAI-compatible extraction with evidence checks
   services.py   order workflow
