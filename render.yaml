@@ -1,0 +1,29 @@
+# One-click deploy on Render: Dashboard -> New -> Blueprint -> pick this repo.
+# Render gives an https address, which pay links and the Android share sheet need.
+services:
+  - type: web
+    name: pakka
+    runtime: docker
+    plan: starter # a persistent disk needs a paid plan; on free, data resets on each deploy
+    healthCheckPath: /api/health
+    disk:
+      name: pakka-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: WISPR_API_KEY
+        sync: false # paste it in the dashboard; never commit keys
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: ACCESS_TOKEN
+        sync: false # set one for a real business; leave empty for a public demo
+      - key: PUBLIC_URL
+        sync: false # e.g. https://pakka.onrender.com
+      - key: SEED_DEMO_DATA
+        value: "true"
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      # Render's proxy adds the client address to X-Forwarded-For. Trusting it gives each
+      # visitor their own rate limit; the global cap still holds if someone forges the header.
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"

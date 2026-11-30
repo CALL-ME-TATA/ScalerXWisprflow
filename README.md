@@ -104,6 +104,17 @@ The held-out number is the honest one. Most of its misses are prices built from 
 | AI (optional) | Any OpenAI-compatible LLM; every value must cite the exact words it came from |
 | Storage | SQLite with WAL and FTS5 full-text search; Docker volume |
 
+## Deploy for the demo
+
+Judges need an **https** address: Android only offers an installed app in the share sheet over https, and pay links must be https.
+
+- **Render:** Dashboard → New → Blueprint → this repo. [`render.yaml`](render.yaml) sets up the Docker service, a 1 GB disk and a health check. Paste `WISPR_API_KEY` (and `SARVAM_API_KEY`, `PUBLIC_URL`) in the dashboard.
+- **Fly.io (Mumbai):** the steps are at the top of [`fly.toml`](fly.toml); one machine stays warm so a shared note is read at once.
+
+To try it from a phone: open the address in Chrome → menu → *Install app*. In WhatsApp, long-press a voice note → Share → Pakka.
+
+**Backup video.** [`demo/Pakka_Demo.mp4`](demo/Pakka_Demo.mp4) (57 s) shows the order card, tap to hear, a fix confirmed by a spoken "haan", the pay page and a follow-up note joining the open order. Re-record it on the hosted app with `python scripts/record_demo.py --base https://<your-address>`. In the recording the owner's spoken answers are simulated, and the video says so.
+
 ## Configuration
 
 All settings are environment variables; every one is optional. Copy `.env.example` to `.env` to set them.

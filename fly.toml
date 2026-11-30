@@ -1,0 +1,37 @@
+# Deploy on Fly.io (Mumbai region):
+#   fly launch --no-deploy --copy-config --name <your-app>
+#   fly volumes create pakka_data --region bom --size 1
+#   fly secrets set WISPR_API_KEY=... PUBLIC_URL=https://<your-app>.fly.dev
+#   fly deploy
+app = "pakka"
+primary_region = "bom"
+
+[build]
+
+[env]
+  PORT = "3000"
+  SEED_DEMO_DATA = "true"
+  TIMEZONE = "Asia/Kolkata"
+  # Fly's proxy adds the client address to X-Forwarded-For; the global cap still holds if it is forged.
+  FORWARDED_ALLOW_IPS = "*"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off" # keep one machine warm so a shared note is read at once
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "30s"
+    method = "GET"
+    path = "/api/health"
+    timeout = "5s"
+
+[[mounts]]
+  source = "pakka_data"
+  destination = "/app/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
