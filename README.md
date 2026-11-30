@@ -114,7 +114,7 @@ Judges need an **https** address: Android only offers an installed app in the sh
 
 To try it from a phone: open the address in Chrome → menu → *Install app*. In WhatsApp, long-press a voice note → Share → Pakka.
 
-**Backup video.** [`demo/Pakka_Demo.mp4`](demo/Pakka_Demo.mp4) (57 s) shows the order card, tap to hear, a fix confirmed by a spoken "haan", the pay page and a follow-up note joining the open order. Re-record it on the hosted app with `python scripts/record_demo.py --base https://<your-address>`. In the recording the owner's spoken answers are simulated, and the video says so.
+**Demo video.** [`demo/Pakka_Demo.mp4`](demo/Pakka_Demo.mp4) (2 min 13 s, 1920×1080, with voices) shows a customer's voice note becoming an order card, tap to see the words, a fix confirmed by a spoken "haan", the WhatsApp reply and pay page, a follow-up note joining the open order, and a spoken question. It is a screen recording of the working app; the voices are generated with the open Kokoro text-to-speech model, and the video says so. Re-record it with `python scripts/record_demo.py --base https://<your-address>` (needs `pip install kokoro-onnx soundfile` and the Kokoro model files).
 
 ## Configuration
 

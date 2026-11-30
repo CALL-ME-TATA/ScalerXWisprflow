@@ -12,3 +12,4 @@ data/
 .DS_Store
 demo/raw/
 eval/.tmp/
+demo/.work/
