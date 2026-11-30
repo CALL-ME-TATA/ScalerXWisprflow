@@ -184,3 +184,56 @@ def test_recurring_order_is_stored(client):
     o = client.post("/api/orders/text", json={"text": "Monday se Friday roz 2 tiffin, rate 120 per tiffin"}).json()
     assert o["recurrence"] == {"days": [0, 1, 2, 3, 4], "label": "Every Mon–Fri"}
     assert o["items"][0]["total"] == 240
+
+
+def test_rate_limiter_is_bounded_and_global():
+    from app.main import RateLimiter
+
+    rl = RateLimiter(max_clients=3)
+    for k in range(10):
+        assert rl.allow(f"ip{k}", per_client=5, global_limit=100)
+    assert len(rl.hits) == 3  # oldest clients are dropped, memory stays bounded
+    rl.clear()
+    assert all(rl.allow("a", 2, 100) for _ in range(2)) and not rl.allow("a", 2, 100)
+    rl.clear()
+    assert all(rl.allow(f"x{k}", 5, 3) for k in range(3)) and not rl.allow("new", 5, 3)
+
+
+def test_forged_forwarded_header_does_not_reset_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "3")
+    monkeypatch.delenv("ACCESS_TOKEN", raising=False)
+    get_settings.cache_clear()
+    from app.main import _hits, app
+
+    _hits.clear()
+    with TestClient(app) as c:
+        codes = [
+            c.post("/api/customers", json={"name": "x"}, headers={"X-Forwarded-For": f"10.0.0.{k}"}).status_code for k in range(5)
+        ]
+    assert codes[:3] == [201, 201, 201] and codes[3:] == [429, 429]
+    get_settings.cache_clear()
+
+
+def test_share_without_cookie_waits_in_inbox(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCESS_TOKEN", "s3cret")
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    get_settings.cache_clear()
+    from app.main import _hits, app
+
+    _hits.clear()
+    with TestClient(app) as c:
+        r = c.post("/share-target", data={"text": "kal 2 kilo cake"}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"].startswith("/#/new?share=")
+        token = r.headers["location"].split("share=")[1]
+        assert c.post(f"/api/shares/{token}/claim").status_code == 401  # still needs sign-in
+        c.post("/api/login", json={"token": "s3cret"})
+        claimed = c.post(f"/api/shares/{token}/claim")
+        assert claimed.status_code == 201
+        order = c.get(f"/api/orders/{claimed.json()['id']}").json()
+        assert order["fields"]["quantity"]["display"] == "2 kg"
+        assert c.post(f"/api/shares/{token}/claim").status_code == 404  # only once
+        assert c.post("/api/shares/../../etc/claim").status_code in (404, 405)
+    get_settings.cache_clear()

@@ -6,7 +6,7 @@ import hmac
 import logging
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -76,7 +76,43 @@ app = FastAPI(
 
 
 # ------------------------------------------------------------------ middleware
-_hits: dict[str, deque[float]] = defaultdict(deque)
+class RateLimiter:
+    """Sliding one-minute window per client plus a global cap, with bounded memory.
+
+    The client address comes from the socket unless the proxy in front is trusted
+    (FORWARDED_ALLOW_IPS), so a forged X-Forwarded-For header cannot reset the count.
+    """
+
+    def __init__(self, max_clients: int = 5000):
+        self.hits: OrderedDict[str, deque[float]] = OrderedDict()
+        self.all: deque[float] = deque()
+        self.max_clients = max_clients
+
+    def clear(self) -> None:
+        self.hits.clear()
+        self.all.clear()
+
+    def allow(self, key: str, per_client: int, global_limit: int) -> bool:
+        now = time.monotonic()
+        while self.all and now - self.all[0] > 60:
+            self.all.popleft()
+        if len(self.all) >= global_limit:
+            return False
+        q = self.hits.pop(key, deque())
+        while q and now - q[0] > 60:
+            q.popleft()
+        self.hits[key] = q  # most recently seen goes last
+        while len(self.hits) > self.max_clients:
+            self.hits.popitem(last=False)
+        if len(q) >= per_client:
+            return False
+        q.append(now)
+        self.all.append(now)
+        return True
+
+
+_limiter = RateLimiter()
+_hits = _limiter  # tests clear it between runs
 
 
 @app.middleware("http")
@@ -87,19 +123,10 @@ async def guard(request: Request, call_next: Any) -> Response:
     # Rate limit writes per client IP.
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         ip = request.client.host if request.client else "unknown"
-        q = _hits[ip]
-        now = time.monotonic()
-        while q and now - q[0] > 60:
-            q.popleft()
-        if len(q) >= settings.rate_limit_per_minute:
+        if not _limiter.allow(ip, settings.rate_limit_per_minute, settings.rate_limit_per_minute * 10):
             return JSONResponse({"detail": "Too many requests, slow down"}, status_code=429)
-        q.append(now)
     # Optional access token for a deployed instance.
-    if (
-        settings.auth_enabled
-        and (path.startswith("/api/") or path == "/share-target")
-        and path not in ("/api/health", "/api/config", "/api/login")
-    ):
+    if settings.auth_enabled and path.startswith("/api/") and path not in ("/api/health", "/api/config", "/api/login"):
         expected = settings.access_token.get_secret_value() if settings.access_token else ""
         supplied = request.cookies.get(COOKIE) or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
         if not hmac.compare_digest(supplied, expected):
@@ -171,7 +198,7 @@ def login(body: LoginIn, request: Request) -> Response:
         raise HTTPException(401, "Wrong token")
     resp = JSONResponse({"ok": True})
     resp.set_cookie(
-        COOKIE, body.token, httponly=True, samesite="strict", secure=request.url.scheme == "https", max_age=60 * 60 * 24 * 180
+        COOKIE, body.token, httponly=True, samesite="lax", secure=request.url.scheme == "https", max_age=60 * 60 * 24 * 180
     )
     return resp
 
@@ -247,22 +274,56 @@ async def create_audio_order(
     return {"id": order_id, "state": "processing"}
 
 
+def _authenticated(request: Request) -> bool:
+    s: Settings = request.app.state.settings
+    if not s.auth_enabled:
+        return True
+    expected = s.access_token.get_secret_value() if s.access_token else ""
+    supplied = request.cookies.get(COOKIE) or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    return hmac.compare_digest(supplied, expected)
+
+
 @app.post("/share-target")
 async def share_target(request: Request, background: BackgroundTasks, service: OrderService = Depends(svc)) -> Response:
-    """Android share sheet entry point: WhatsApp -> Share -> Pakka."""
+    """Android share sheet entry point: WhatsApp -> Share -> Pakka.
+
+    A share is a cross-site POST, so with an access token set the browser does not send
+    the login cookie. The file is then parked in a small inbox and nothing is processed
+    until the signed-in app claims it.
+    """
     form = await request.form()
     upload = next((v for v in form.values() if isinstance(v, UploadFile) or hasattr(v, "filename")), None)
+    signed_in = _authenticated(request)
     if upload is None:
         text = " ".join(str(form.get(k) or "") for k in ("title", "text", "url")).strip()
-        if text:
+        if text and signed_in:
             order = run(service.create_from_text, text, None)
             return RedirectResponse(f"/#/orders/{order['id']}", status_code=303)
+        if text:
+            token = run(service.park_share, "note.txt", text.encode("utf-8")[:8000])
+            return RedirectResponse(f"/#/new?share={token}", status_code=303)
         return RedirectResponse("/#/new?share=empty", status_code=303)
+    if not signed_in:
+        content = await upload.read(service.settings.max_upload_mb * 1024 * 1024 + 1)
+        try:
+            token = service.park_share(upload.filename or "note.ogg", content)
+        except Invalid:
+            return RedirectResponse("/#/new?error=413", status_code=303)
+        return RedirectResponse(f"/#/new?share={token}", status_code=303)
     try:
         order_id = await _accept_audio(service, background, upload, None)  # type: ignore[arg-type]
     except HTTPException as exc:
         return RedirectResponse(f"/#/new?error={exc.status_code}", status_code=303)
     return RedirectResponse(f"/#/orders/{order_id}", status_code=303)
+
+
+@app.post("/api/shares/{token}/claim", status_code=201)
+def claim_share(token: str, background: BackgroundTasks, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    """The signed-in app picks up a note that was shared before the login cookie was available."""
+    result = run(service.claim_share, token)
+    if result.get("process"):
+        background.add_task(service.process_audio, result["id"])
+    return {"id": result["id"]}
 
 
 @app.get("/api/orders/{order_id}")

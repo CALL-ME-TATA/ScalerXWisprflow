@@ -994,6 +994,17 @@ async function viewHome(root) {
 }
 
 async function viewNew(root, params) {
+  // A note shared before sign-in waits in the inbox; claim it now that the app is signed in.
+  const share = params.get("share");
+  if (share && /^[0-9a-f]{32}$/.test(share)) {
+    try {
+      const r = await api(`/api/shares/${share}/claim`, { method: "POST" });
+      history.replaceState(null, "", `#/orders/${r.id}`);
+      return viewOrder(root, r.id);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
   if (params.get("error"))
     toast(
       params.get("error") === "503"

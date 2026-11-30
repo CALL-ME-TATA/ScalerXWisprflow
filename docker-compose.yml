@@ -20,6 +20,7 @@ services:
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
       TIMEZONE: ${TIMEZONE:-Asia/Kolkata}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
       - pakka-data:/app/data
     restart: unless-stopped

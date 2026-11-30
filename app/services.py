@@ -204,6 +204,38 @@ class OrderService:
         path.write_bytes(content)
         return path
 
+    # ---- share inbox: files shared before the app was signed in
+    def park_share(self, filename: str, content: bytes, keep: int = 20) -> str:
+        ext = Path(filename or "").suffix.lower() or ".ogg"
+        if ext != ".txt" and ext not in audio.ALLOWED_EXTENSIONS:
+            raise Invalid(f"Unsupported audio type {ext}")
+        if len(content) > self.settings.max_upload_mb * 1024 * 1024 or len(content) < 1:
+            raise Invalid("The shared file is empty or too large")
+        inbox = self.settings.data_dir / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        parked = sorted(inbox.iterdir(), key=lambda p: p.stat().st_mtime)
+        for old in parked[: max(0, len(parked) - keep + 1)]:
+            old.unlink(missing_ok=True)  # keep the inbox small; old unclaimed shares go first
+        token = uuid.uuid4().hex
+        (inbox / f"{token}{ext}").write_bytes(content)
+        return token
+
+    def claim_share(self, token: str) -> dict[str, Any]:
+        if not re.fullmatch(r"[0-9a-f]{32}", token or ""):
+            raise NotFound("Shared note not found")
+        inbox = self.settings.data_dir / "inbox"
+        match = next(iter(inbox.glob(f"{token}.*")), None) if inbox.exists() else None
+        if match is None:
+            raise NotFound("Shared note not found or already added")
+        content = match.read_bytes()
+        match.unlink(missing_ok=True)
+        if match.suffix == ".txt":
+            return {"id": self.create_from_text(content.decode("utf-8", "ignore"), None)["id"], "process": False}
+        if not self.settings.speech_enabled:
+            raise Invalid("Audio notes are off: add a Wispr Flow key (WISPR_API_KEY)")
+        path = self.store_upload(match.name, content)
+        return {"id": self.create_from_audio(path, None), "process": True}
+
     def create_from_audio(self, upload_path: Path, customer_id: int | None) -> int:
         if customer_id is not None and not self.db.get_customer(customer_id):
             raise Invalid("Unknown customer")
