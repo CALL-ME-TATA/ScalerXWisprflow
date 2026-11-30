@@ -44,6 +44,7 @@ const I18N = {
     timing_estimated:
       "Positions in the audio are estimated. Play around each point to check.",
     heard_by: "Heard by",
+    read_in: "{a} s note read in {s} s",
     step_ask: "Ask the customer",
     step_fix: "Fix anything by voice",
     step_confirm: "Confirm and reply",
@@ -169,6 +170,7 @@ const I18N = {
     timing_estimated:
       "Audio mein jagah andaaze se hai. Aas-paas sunkar check kijiye.",
     heard_by: "Kisne suna",
+    read_in: "{a} sec ka note {s} sec mein padha",
     step_ask: "Customer se poochho",
     step_fix: "Bolkar badlo",
     step_confirm: "Pakka karo aur reply bhejo",
@@ -291,6 +293,7 @@ const I18N = {
     tap_hint: "ಸಾಲಿನ ಮೇಲೆ ಒತ್ತಿ ಕೇಳಿ.",
     timing_estimated: "ಆಡಿಯೋದಲ್ಲಿನ ಸ್ಥಾನ ಅಂದಾಜು. ಸುತ್ತಮುತ್ತ ಕೇಳಿ ಪರಿಶೀಲಿಸಿ.",
     heard_by: "ಕೇಳಿದ್ದು",
+    read_in: "{a} ಸೆ. ನೋಟ್ {s} ಸೆ.ನಲ್ಲಿ ಓದಿದೆ",
     step_ask: "ಗ್ರಾಹಕರನ್ನು ಕೇಳಿ",
     step_fix: "ಮಾತಿನಲ್ಲಿ ಬದಲಿಸಿ",
     step_confirm: "ಪಕ್ಕಾ ಮಾಡಿ, ಉತ್ತರಿಸಿ",
@@ -1699,7 +1702,13 @@ async function viewOrder(root, id) {
                       http: "IndicConformer",
                     })[e] || e,
                 )
-                .join(" + ")}`,
+                .join(" + ")}${
+                o.process_ms != null && o.audio_seconds
+                  ? ` · ${tr("read_in")
+                      .replace("{s}", (o.process_ms / 1000).toFixed(1))
+                      .replace("{a}", Math.round(o.audio_seconds))}`
+                  : ""
+              }`,
             )
           : null,
       ].filter(Boolean),
