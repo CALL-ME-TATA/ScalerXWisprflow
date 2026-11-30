@@ -162,3 +162,25 @@ def test_old_database_is_migrated_without_losing_orders(tmp_path):
     assert order["transcript"] == "ek cake" and order["items"] == [] and order["payments"] == []
     with db.connect() as c:
         assert c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(SCHEMA_VERSION)
+
+
+def test_week_and_revenue_questions(client):
+    o1 = client.post("/api/orders/text", json={"text": "aaj 2 blouse, rate 450 per blouse"}).json()
+    assert o1["items"][0]["total"] == 900 and o1["fields"]["price"]["value"] == 900
+    o2 = client.post("/api/orders/text", json={"text": "aaj ek cake, total 1800, advance 500"}).json()
+    for o in (o1, o2):
+        client.post(f"/api/orders/{o['id']}/confirm", json={"reply": "ok", "lang": "en"})
+    client.patch(f"/api/orders/{o2['id']}", json={"advance_paid": True})
+    a = client.post("/api/ask", json={"text": "is hafte ke orders", "lang": "en"}).json()
+    assert a["intent"] == "list_by_range" and len(a["orders"]) == 2
+    a = client.post("/api/ask", json={"text": "is hafte kitna kamaya", "lang": "en"}).json()
+    assert a["intent"] == "revenue"
+    assert "₹2700" in a["answer"] and "₹500 received" in a["answer"]
+    a = client.post("/api/ask", json={"text": "Total kitna kamaya?", "lang": "hi"}).json()
+    assert a["answer"].startswith("Ab tak")
+
+
+def test_recurring_order_is_stored(client):
+    o = client.post("/api/orders/text", json={"text": "Monday se Friday roz 2 tiffin, rate 120 per tiffin"}).json()
+    assert o["recurrence"] == {"days": [0, 1, 2, 3, 4], "label": "Every Mon–Fri"}
+    assert o["items"][0]["total"] == 240

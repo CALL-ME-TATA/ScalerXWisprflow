@@ -180,3 +180,112 @@ def test_confirmation_message():
     assert r["upi_link"] and "am=500.00" in r["upi_link"]
     r2 = build_confirmation(order_id=7, fields=fields, reply="", business_name="Riya Bakes", vpa="", today=TODAY)
     assert r2["upi_link"] is None
+
+
+# ---------------------------------------------------------------- plan section 5 regressions (today = 1 Dec 2026)
+DEC1 = date(2026, 12, 1)
+
+
+def fx(text: str):
+    return extract(text, DEC1)
+
+
+def test_total_and_advance_are_told_apart():
+    f = fx("Ek cake chahiye, total 1800, advance 500").fields
+    assert f["price"].value == 1800 and f["price"].status == OK
+    assert f["advance"].value == 500 and f["advance"].status == OK
+
+
+def test_date_number_is_never_money():
+    f = fx("15 tareekh tak 2 blouse chahiye, rate 450").fields
+    assert f["delivery_date"].value == "2026-12-15"
+    assert f["price"].value == 900  # rate x 2, flagged because "rate" alone may be the total
+    assert f["price"].status == CHECK
+
+
+def test_per_unit_price_is_multiplied():
+    ex = fx("rate 450 per blouse, 2 blouse")
+    assert ex.fields["price"].value == 900 and ex.fields["price"].status == OK
+    assert ex.fields["price"].reason == "2 × ₹450"
+    assert len(ex.items) == 1 and ex.items[0].unit_price == 450 and ex.items[0].total == 900
+
+
+def test_rate_per_kilo():
+    ex = fx("chocolate cake 800 rupaye kilo, 2 kilo")
+    assert ex.fields["price"].value == 1600
+    assert ex.items[0].quantity == {"amount": 2, "unit": "kg"}
+
+
+def test_multi_item_order_has_one_line_per_item():
+    ex = fx("1 kg chocolate cake aur 12 cupcakes")
+    assert [(i.item, i.quantity) for i in ex.items] == [
+        ("chocolate cake", {"amount": 1, "unit": "kg"}),
+        ("cupcakes", {"amount": 12, "unit": "pcs"}),
+    ]
+    assert ex.fields["quantity"].status == OK and ex.fields["quantity"].display == "1 kg + 12 pcs"
+    assert ex.fields["item"].display == "chocolate cake, cupcakes"
+
+
+def test_hundred_feet_road_address():
+    ex = fx("Indiranagar 100 feet road")
+    assert ex.fields["address"].value == "Indiranagar 100 feet road"
+    assert ex.items == []  # "100 feet" is not an order
+
+
+def test_unlisted_items_are_kept():
+    ex = fx("2 kilo kaju katli kal")
+    assert ex.fields["item"].value == "kaju katli"
+    assert ex.fields["quantity"].value == {"amount": 2, "unit": "kg"}
+
+
+def test_recurring_tiffin():
+    f = fx("Monday se Friday roz 2 tiffin").fields
+    assert f["recurrence"].value == {"days": [0, 1, 2, 3, 4], "label": "Every Mon–Fri"}
+    assert f["delivery_date"].status == OK and f["delivery_date"].value == "2026-12-02"
+    f = fx("Sunday chhod ke roz ek tiffin").fields
+    assert f["recurrence"].value["days"] == [0, 1, 2, 3, 4, 5]
+
+
+def test_payment_said_in_a_note():
+    f = fx("advance 500 bhej diya").fields
+    assert f["paid"].value == {"amount": 500, "method": None} and f["paid"].status == CHECK
+    f = fx("GPay kar diya").fields
+    assert f["paid"].value == {"amount": None, "method": "GPay"}
+    assert "paid" not in fx("advance bhej dungi kal").fields  # a promise is not a payment
+
+
+def test_small_spoken_number_is_not_money():
+    f = fx("teen sau chalis ka bill hai, advance de do 200").fields
+    assert f["price"].value == 340 and f["advance"].value == 200
+
+
+def test_correction_keeps_exact_span_for_tap_to_hear():
+    text = "do kilo chocolate cake chahiye, nahi nahi, dedh kilo"
+    f = fx(text).fields
+    assert text[f["quantity"].start : f["quantity"].end] == "dedh kilo"
+
+
+def test_question_with_ne():
+    q = parse_query("Ramesh ne kya order kiya tha?", DEC1)
+    assert (q.intent, q.customer, q.field) == ("customer_field", "Ramesh", "item")
+
+
+def test_week_and_month_ranges():
+    q = parse_query("Is hafte ke orders", DEC1)
+    assert (q.intent, q.date_from, q.date_to) == ("list_by_range", date(2026, 11, 30), date(2026, 12, 6))
+    q = parse_query("agle hafte kitne orders hain", DEC1)
+    assert (q.intent, q.date_from) == ("count_by_range", date(2026, 12, 7))
+    q = parse_query("is mahine kitna kamaya", DEC1)
+    assert (q.intent, q.date_from, q.date_to) == ("revenue", date(2026, 12, 1), date(2026, 12, 31))
+
+
+def test_revenue_question():
+    assert parse_query("Total kitna kamaya?", DEC1).intent == "revenue"
+
+
+def test_multi_item_confirmation_lists_each_line():
+    ex = fx("1 kg chocolate cake aur 12 cupcakes, kal")
+    r = build_confirmation(
+        order_id=3, fields=ex.to_dict(), reply="", business_name="B", vpa="", today=DEC1, items=ex.items_dict()
+    )
+    assert "- 1 kg chocolate cake" in r["message"] and "- 12 pcs cupcakes" in r["message"]

@@ -11,16 +11,40 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
-from .dates import MONTHS, RELATIVE_DAYS, WEEKDAYS, find_dates, find_times, format_date, format_time
-from .numbers import format_number, parse_number
+from .dates import (
+    AM_WORDS,
+    DATE_WORDS,
+    MONTHS,
+    PM_WORDS,
+    RELATIVE_DAYS,
+    TIME_WORDS,
+    WEEKDAYS,
+    find_dates,
+    find_times,
+    format_date,
+    format_time,
+)
+from .numbers import format_number, parse_number, word_value
 from .tokens import Token, span_text, tokenize
 
 OK, CHECK, MISSING = "ok", "check", "missing"
 
-FIELD_ORDER = ["item", "quantity", "price", "advance", "delivery_date", "delivery_time", "address", "notes", "customer_name"]
+FIELD_ORDER = [
+    "item",
+    "quantity",
+    "price",
+    "advance",
+    "paid",
+    "delivery_date",
+    "delivery_time",
+    "recurrence",
+    "address",
+    "notes",
+    "customer_name",
+]
 REQUIRED = {"item", "quantity", "delivery_date"}
 FLAG_IF_MISSING = REQUIRED | {"delivery_time"}
 
@@ -226,9 +250,226 @@ FLAVOURS = {
 }
 
 CURRENCY = {"₹", "rupees", "ರೂಪಾಯಿ", "रुपये", "रुपए", "bucks"}
-PRICE_WORDS = {"price", "rate", "total", "bill", "charge", "charges", "cost", "daam", "keemat", "kimat", "amount"}
+TOTAL_WORDS = {"total", "bill", "kul", "overall", "final", "milake", "milakar", "together", "sab", "poora", "pura"}
+RATE_WORDS = {"rate", "per", "each", "har", "pratyeka", "daam", "keemat", "kimat", "price", "cost", "charge", "charges"}
+PRICE_WORDS = TOTAL_WORDS | RATE_WORDS | {"amount"}
 ADVANCE_WORDS = {"advance", "token", "booking", "pehle", "upfront", "ಮುಂಗಡ", "एडवांस"}
-PAID_WORDS = {"paid", "kar", "diya", "diye", "bheja", "bhej", "transfer", "kardiya"}
+# A payment the customer says is already done ("advance bhej diya", "GPay kar diya"); promises
+# ("bhej dungi") do not count.
+PAY_METHODS = {
+    "gpay": "GPay",
+    "googlepay": "GPay",
+    "phonepe": "PhonePe",
+    "paytm": "Paytm",
+    "upi": "UPI",
+    "cash": "cash",
+    "online": "online",
+    "neft": "bank transfer",
+    "imps": "bank transfer",
+}
+PAY_CONTEXT = {"advance", "payment", "paisa", "paise", "amount", "money", "rupees", "transfer", "token"} | set(PAY_METHODS)
+PAY_DONE = {
+    "diya",
+    "diye",
+    "di",
+    "kiya",
+    "kardiya",
+    "kardi",
+    "bheja",
+    "bheje",
+    "bhej",
+    "paid",
+    "sent",
+    "transferred",
+    "done",
+    "mila",
+    "mile",
+    "received",
+    "aa",
+    "kalisiddini",
+    "kalsidini",
+    "maadidini",
+    "ಕಳಿಸಿದ್ದೀನಿ",
+}
+PAY_FUTURE = {
+    "dunga",
+    "dungi",
+    "denge",
+    "dena",
+    "karunga",
+    "karungi",
+    "karenge",
+    "karna",
+    "bhejunga",
+    "bhejungi",
+    "bhejenge",
+    "will",
+    "later",
+    "baad",
+    "kalisteeni",
+    "maadteeni",
+}
+
+TIME_AND_DATE_WORDS = set(WEEKDAYS) | set(RELATIVE_DAYS) | set(MONTHS) | TIME_WORDS | AM_WORDS | PM_WORDS | DATE_WORDS
+
+# Words that never name an ordered item (used to bound open-vocabulary item names).
+ITEM_STOP = {
+    "chahiye",
+    "chaiye",
+    "hai",
+    "hain",
+    "tha",
+    "thi",
+    "aur",
+    "and",
+    "ka",
+    "ki",
+    "ke",
+    "ko",
+    "se",
+    "tak",
+    "par",
+    "pe",
+    "mein",
+    "me",
+    "bhi",
+    "please",
+    "plz",
+    "bhejo",
+    "bhej",
+    "bhejna",
+    "dena",
+    "de",
+    "do",
+    "dijiye",
+    "karo",
+    "kar",
+    "kardo",
+    "beku",
+    "kodi",
+    "bekagide",
+    "nahi",
+    "no",
+    "haan",
+    "yes",
+    "ok",
+    "okay",
+    "theek",
+    "wala",
+    "wali",
+    "wale",
+    "for",
+    "with",
+    "on",
+    "the",
+    "a",
+    "an",
+    "is",
+    "of",
+    "to",
+    "baje",
+    "gante",
+    "ghante",
+    "tarikh",
+    "date",
+    "din",
+    "days",
+    "day",
+    "time",
+    "minute",
+    "minutes",
+    "hour",
+    "hours",
+    "log",
+    "logon",
+    "people",
+    "baar",
+    "times",
+    "saal",
+    "mahina",
+    "mahine",
+    "address",
+    "advance",
+    "rate",
+    "total",
+    "bill",
+    "per",
+    "each",
+    "rupees",
+    "jaldi",
+    "abhi",
+    "ready",
+    "rakhna",
+    "rakhiye",
+    "banana",
+    "banake",
+    "bana",
+    "chahie",
+    "lena",
+    "le",
+    "lo",
+    "denge",
+    "dungi",
+    "dunga",
+    "feet",
+    "ft",
+    "foot",
+    "floor",
+    "number",
+    "flat",
+    "house",
+    "ghar",
+    "galli",
+    "kaam",
+    "baat",
+    "call",
+    "message",
+    "msg",
+    "sawal",
+    "problem",
+    "dikkat",
+    "request",
+    "help",
+    "madad",
+    "option",
+    "second",
+    "sec",
+    "seconds",
+    "photo",
+    "pic",
+    "video",
+    "reply",
+    "jawab",
+}
+# "bhej do", "kar do", "likh do": here "do" is the verb "give", not the number two.
+VERB_BEFORE_DO = {
+    "bhej",
+    "de",
+    "kar",
+    "likh",
+    "rakh",
+    "bata",
+    "dikha",
+    "bol",
+    "la",
+    "le",
+    "bana",
+    "pack",
+    "ready",
+    "confirm",
+    "send",
+    "daal",
+    "dal",
+    "chhod",
+    "ho",
+    "kardo",
+    "dena",
+}
+
+
+def _verb_do(tokens: list[Token], i: int) -> bool:
+    return tokens[i].norm == "do" and i > 0 and tokens[i - 1].norm in VERB_BEFORE_DO
+
 
 ADDRESS_WORDS = {"address", "pata", "patta", "vilasa", "ವಿಳಾಸ", "पता", "location", "ghar"}
 PLACE_SUFFIX = re.compile(
@@ -342,11 +583,43 @@ class Candidate:
 
 
 @dataclass
+class LineItem:
+    """One thing ordered, with its own quantity and price."""
+
+    item: str | None
+    quantity: dict[str, Any] | None = None
+    unit_price: float | None = None
+    total: float | None = None
+    status: str = OK
+    reason: str | None = None
+    start: int | None = None
+    end: int | None = None
+    t_start: float | None = None
+    t_end: float | None = None
+    item_span: tuple[int, int] | None = None  # char span of the item words
+    qty_span: tuple[int, int] | None = None  # char span of the quantity words
+
+    @property
+    def display(self) -> str:
+        qty = f"{format_number(self.quantity['amount'])} {self.quantity['unit']}" if self.quantity else ""
+        if self.item and qty.lower().endswith(self.item.lower()):
+            return qty
+        return " ".join(x for x in (qty, self.item or "") if x)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**asdict(self), "display": self.display}
+
+
+@dataclass
 class Extraction:
     fields: dict[str, Field] = field(default_factory=dict)
+    items: list[LineItem] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, dict[str, Any]]:
         return {k: self.fields[k].to_dict() for k in FIELD_ORDER if k in self.fields}
+
+    def items_dict(self) -> list[dict[str, Any]]:
+        return [i.to_dict() for i in self.items]
 
 
 def _has_marker_between(tokens: list[Token], a: int, b: int) -> bool:
@@ -369,96 +642,376 @@ def _pick(cands: list[Candidate], tokens: list[Token], text: str) -> Field | Non
     return Field(chosen.value, chosen.display, status, tokens[chosen.i].start, tokens[chosen.j - 1].end, reason)
 
 
-def _quantities(tokens: list[Token], text: str) -> list[Candidate]:
+def _clause_break(text: str, tokens: list[Token], a: int, b: int) -> bool:
+    """True when sentence punctuation separates token a from token b (a < b)."""
+    if a < 0 or b >= len(tokens) or a >= b:
+        return False
+    return any(ch in text[tokens[a].end : tokens[b].start] for ch in ".;!?")
+
+
+def _quantities(tokens: list[Token], text: str, taken: set[int]) -> list[Candidate]:
+    """Amounts with a unit ("dedh kilo") or a count before an item ("12 cupcakes", "2 kurta")."""
     out: list[Candidate] = []
     i = 0
     while i < len(tokens):
-        parsed = parse_number(tokens, i)
+        if i in taken:
+            i += 1
+            continue
+        parsed = None if _verb_do(tokens, i) else parse_number(tokens, i)
         if not parsed:
             i += 1
             continue
         value, j = parsed
-        if j < len(tokens):
+        prev = tokens[i - 1].norm if i > 0 else ""
+        money_before = prev in CURRENCY | PRICE_WORDS | ADVANCE_WORDS
+        if j < len(tokens) and not money_before and not any(k in taken for k in range(i, j)):
             unit = UNITS.get(tokens[j].norm)
             if unit:
                 out.append(Candidate({"amount": value, "unit": unit}, f"{format_number(value)} {unit}", i, j + 1))
                 i = j + 1
                 continue
-            # "do cake", "3 kurta": a count of items
+            # A count before an item: known ("3 kurta") or not ("12 macarons", "5 samose").
             k = j
             while k < len(tokens) and tokens[k].norm in FLAVOURS and k - j < 3:
                 k += 1
-            if k < len(tokens) and tokens[k].norm in ITEMS and value == int(value) and value < 1000:
+            nxt = tokens[k] if k < len(tokens) else None
+            countable = (
+                nxt is not None
+                and value == int(value)
+                and 1 <= value < 1000
+                and not _clause_break(text, tokens, j - 1, k)
+                and (nxt.norm in ITEMS or _open_noun(nxt))
+            )
+            if countable:
                 out.append(Candidate({"amount": value, "unit": "pcs"}, f"{format_number(value)} pcs", i, j))
         i = max(j, i + 1)
     return out
 
 
-def _items(tokens: list[Token], text: str) -> list[Candidate]:
+def _open_noun(tok: Token) -> bool:
+    n = tok.norm
+    return (
+        tok.text.isalpha()
+        and len(n) >= 3
+        and n not in ITEM_STOP
+        and n not in UNITS
+        and n not in CURRENCY
+        and n not in PRICE_WORDS
+        and n not in ADVANCE_WORDS
+        and n not in CORRECTION_MARKERS
+        and n not in TIME_AND_DATE_WORDS
+        and n not in ADDRESS_WORDS
+        and word_value(n) is None
+        and not PLACE_SUFFIX.search(n)
+    )
+
+
+def _items(tokens: list[Token], text: str, qtys: list[Candidate], taken: set[int]) -> list[Candidate]:
+    """Item names: from the known list (with flavours), or the words right after a quantity."""
     out: list[Candidate] = []
+    covered: set[int] = set()
     for k, tok in enumerate(tokens):
-        if tok.norm not in ITEMS:
+        if tok.norm not in ITEMS or k in taken:
             continue
         s = k
-        while s > 0 and tokens[s - 1].norm in FLAVOURS and k - s < 3:
+        while s > 0 and tokens[s - 1].norm in FLAVOURS and k - s < 3 and not _clause_break(text, tokens, s - 1, s):
             s -= 1
         e = k + 1
         if e < len(tokens) and tokens[e].norm in ITEMS and tokens[e].norm != tok.norm:  # "cake pops", "saree fall"
             e += 1
+        covered.update(range(s, e))
         label = span_text(text, tokens, s, e)
         out.append(Candidate(label.lower(), label, s, e))
-    # Keep the most specific mention of each item ("chocolate cake" over a later "cake").
-    best: dict[str, Candidate] = {}
-    for c in out:
-        head = c.value.split()[-1]
-        if head not in best or len(c.value) > len(best[head].value):
-            best[head] = c
-    return sorted(best.values(), key=lambda c: c.i)
+    # Open vocabulary: "2 kilo kaju katli", "12 macarons" - up to three words after the quantity.
+    for q in qtys:
+        s = q.j
+        while s < len(tokens) and tokens[s].norm in FLAVOURS and s - q.j < 3 and s not in covered:
+            s += 1
+        if s < len(tokens) and s in covered:
+            continue  # the known-item pass already has it
+        s = q.j
+        e = s
+        while (
+            e < len(tokens)
+            and e - s < 3
+            and e not in covered
+            and e not in taken
+            and (_open_noun(tokens[e]) or tokens[e].norm in FLAVOURS)
+        ):
+            if e > s and _clause_break(text, tokens, e - 1, e):
+                break
+            e += 1
+        if e > s:
+            label = span_text(text, tokens, s, e)
+            out.append(Candidate(label.lower(), label, s, e))
+    return sorted(out, key=lambda c: c.i)
 
 
-def _money(tokens: list[Token]) -> tuple[list[Candidate], list[Candidate], bool]:
-    """Returns (price candidates, advance candidates, advance_mentioned).
+def _line_items(tokens: list[Token], text: str, qtys: list[Candidate], items: list[Candidate]) -> list[LineItem]:
+    """Pair every item with its own quantity, in the order they were said.
 
-    Each advance keyword takes the nearest amount within four words that is not
-    explicitly a price ("teen sau chalis ka bill" is a price even next to "advance").
+    "1 kg chocolate cake aur 12 cupcakes" -> two lines. A quantity said after a
+    correction ("do kilo cake, nahi nahi, dedh kilo") replaces the previous line's
+    quantity; an item said after a correction replaces the previous line's item.
     """
-    nums: list[tuple[float, int, int, bool]] = []  # value, i, j, has_price_signal
+    events = sorted([(c.i, "q", c) for c in qtys] + [(c.i, "i", c) for c in items], key=lambda e: e[0])
+    lines: list[LineItem] = []
+    line_spans: list[list[int]] = []  # token span per line
+    pending: Candidate | None = None
+    last_end = 0
+
+    def span(c: Candidate) -> tuple[int, int]:
+        return tokens[c.i].start, tokens[c.j - 1].end
+
+    def attach_unpaired(q: Candidate, corrected: bool) -> None:
+        if lines and corrected:
+            lines[-1].quantity, lines[-1].reason, lines[-1].qty_span = q.value, "Corrected by the speaker", span(q)
+            line_spans[-1][1] = max(line_spans[-1][1], q.j)
+        elif lines and lines[-1].quantity is None:
+            lines[-1].quantity, lines[-1].qty_span = q.value, span(q)
+            line_spans[-1][1] = max(line_spans[-1][1], q.j)
+        elif lines and lines[-1].quantity != q.value:
+            lines[-1].status, lines[-1].reason = CHECK, "Two different quantities were said"
+        elif not lines:
+            lines.append(LineItem(None, q.value, qty_span=span(q)))
+            line_spans.append([q.i, q.j])
+
+    pending_corrected = False
+    for _, kind, c in events:
+        corrected = _has_marker_between(tokens, last_end, c.i)
+        if kind == "q":
+            if pending is not None:
+                attach_unpaired(pending, pending_corrected)
+            pending, pending_corrected = c, corrected
+        else:
+            near = pending is not None and c.i - pending.j <= 4 and not _clause_break(text, tokens, pending.j - 1, c.i)
+            if corrected and lines and not near:
+                lines[-1].item, lines[-1].reason, lines[-1].item_span = c.value, "Corrected by the speaker", span(c)
+                line_spans[-1][1] = max(line_spans[-1][1], c.j)
+            elif near and pending is not None:
+                lines.append(LineItem(c.value, pending.value, item_span=span(c), qty_span=span(pending)))
+                line_spans.append([pending.i, c.j])
+                pending = None
+            else:
+                if pending is not None:
+                    attach_unpaired(pending, pending_corrected)
+                    pending = None
+                lines.append(LineItem(c.value, None, item_span=span(c)))
+                line_spans.append([c.i, c.j])
+        last_end = c.j
+    if pending is not None:
+        attach_unpaired(pending, pending_corrected)
+
+    # The same item twice with different quantities and no correction is a doubt, not two lines.
+    seen: dict[str, int] = {}
+    for idx, ln in enumerate(lines):
+        if ln.item and ln.item in seen:
+            for x in (seen[ln.item], idx):
+                lines[x].status, lines[x].reason = CHECK, "Same item said twice: check the quantity"
+        elif ln.item:
+            seen[ln.item] = idx
+    for ln, (i, j) in zip(lines, line_spans, strict=True):
+        ln.start, ln.end = tokens[i].start, tokens[j - 1].end
+    return lines
+
+
+def _money(tokens: list[Token], text: str, taken: set[int]) -> dict[str, list[Candidate]]:
+    """Every amount not already used by a quantity, date or time, labelled by its nearest keyword.
+
+    Roles: "advance", "total", "rate" (per unit; Candidate.value = (amount, target word or None))
+    and "amount" (a plain sum of money with no keyword).
+    """
+    roles: dict[str, list[Candidate]] = {"advance": [], "total": [], "rate": [], "amount": []}
+    n = len(tokens)
     i = 0
-    while i < len(tokens):
+    while i < n:
+        if i in taken:
+            i += 1
+            continue
         parsed = parse_number(tokens, i)
         if not parsed:
             i += 1
             continue
         value, j = parsed
-        unit_next = j < len(tokens) and tokens[j].norm in UNITS
-        if not unit_next and value >= 1:
-            before = {tokens[k].norm for k in range(max(0, i - 3), i)}
-            after = {tokens[k].norm for k in range(j, min(len(tokens), j + 3))}
-            signal = bool((before | after) & (CURRENCY | PRICE_WORDS))
-            nums.append((value, i, j, signal))
-        i = max(j, i + 1)
-
-    def cand(value: float, i: int, j: int) -> Candidate:
+        if any(k in taken for k in range(i, j)) or value < 1:
+            i = max(j, i + 1)
+            continue
         s = i - 1 if i > 0 and tokens[i - 1].norm in CURRENCY else i
-        e = j + 1 if j < len(tokens) and tokens[j].norm in CURRENCY else j
-        return Candidate(value, f"₹{format_number(value)}", s, e)
+        e = j + 1 if j < n and tokens[j].norm in CURRENCY else j
+        if value < 10 and s == i and e == j:
+            i = max(j, i + 1)  # "de do 200": a small spoken number without ₹ is a word, not money
+            continue
+        cand_display = f"₹{format_number(value)}"
+        # "450 per blouse", "800 rupaye kilo", "120 ka ek tiffin": a price per unit
+        k = e
+        while k < n and tokens[k].norm in {"ka", "ki", "ke", "/", "ek"}:
+            k += 1
+        per_target = None
+        if k < n and tokens[k].norm in {"per", "each", "har", "prati"} and k + 1 < n:
+            per_target = tokens[k + 1].norm
+        elif k < n and (tokens[k].norm in UNITS or tokens[k].norm in ITEMS) and k != j:
+            per_target = tokens[k].norm
+        # nearest keyword before (3 words) or after (2 words), never across a sentence break
+        best: tuple[int, str] | None = None
+        for dist in range(1, 4):
+            for idx in (s - dist, e - 1 + dist):
+                if idx < 0 or idx >= n or (idx > e - 1 and dist > 2):
+                    continue
+                if idx < s and _clause_break(text, tokens, idx, s):
+                    continue
+                if idx > e - 1 and _clause_break(text, tokens, e - 1, idx):
+                    continue
+                w = tokens[idx].norm
+                role = "advance" if w in ADVANCE_WORDS else "total" if w in TOTAL_WORDS else "rate" if w in RATE_WORDS else None
+                if role and best is None:
+                    best = (dist, role)
+            if best:
+                break
+        role = best[1] if best else None
+        if per_target and role != "advance":
+            role = "rate"
+        has_currency = s != i or e != j
+        if role is None and has_currency:
+            role = "amount"
+        if role == "rate":
+            roles["rate"].append(Candidate((value, per_target), cand_display, s, e))
+        elif role:
+            roles[role].append(Candidate(value, cand_display, s, e))
+        i = max(j, i + 1)
+    return roles
 
-    advance_idx = [k for k, t in enumerate(tokens) if t.norm in ADVANCE_WORDS]
+
+def _price_from_lines(lines: list[LineItem], rates: list[Candidate], tokens: list[Token]) -> tuple[float, str, str] | None:
+    """Total from per-unit rates: "rate 450 per blouse" x 2 blouses = 900.
+
+    Returns (total, display, status) or None when the rates cannot be tied to the items.
+    """
+    if not rates or not lines:
+        return None
+    total = 0.0
+    parts: list[str] = []
+    explicit_per = True
+    for ln in lines:
+        match = None
+        for r in rates:
+            amount, target = r.value
+            unit = UNITS.get(target or "", None)
+            if target and ln.item and target in ln.item.split():
+                match = r
+            elif target and unit and ln.quantity and ln.quantity["unit"] == unit:
+                match = r
+            elif target is None and len(lines) == 1 and len(rates) == 1:
+                match = r
+                explicit_per = False
+            if match:
+                break
+        if match is None or ln.quantity is None:
+            return None
+        amount = match.value[0]
+        ln.unit_price = amount
+        ln.total = round(amount * ln.quantity["amount"], 2)
+        total += ln.total
+        parts.append(f"{format_number(ln.quantity['amount'])} × ₹{format_number(amount)}")
+    status = OK if explicit_per or all(ln.quantity and ln.quantity["amount"] == 1 for ln in lines) else CHECK
+    return total, " + ".join(parts), status
+
+
+def _recurrence(tokens: list[Token], text: str, today: date) -> tuple[Field, date, set[int]] | None:
+    """Repeating orders: "Monday se Friday roz 2 tiffin", "rozana", "har Sunday", "Sunday chhod ke"."""
+    norms = [t.norm for t in tokens]
+    days: set[int] | None = None
     used: set[int] = set()
-    advances: list[Candidate] = []
-    for a in advance_idx:
-        best = None
-        for n_idx, (value, i, j, signal) in enumerate(nums):
-            dist = min(abs(a - i), abs(a - (j - 1)))
-            if dist <= 4 and value >= 10 and not signal and n_idx not in used:
-                if best is None or dist < best[0]:
-                    best = (dist, n_idx)
-        if best:
-            used.add(best[1])
-            value, i, j, _ = nums[best[1]]
-            advances.append(cand(value, i, j))
-    prices = [cand(v, i, j) for n_idx, (v, i, j, signal) in enumerate(nums) if signal and n_idx not in used]
-    return prices, advances, bool(advance_idx)
+    first_tok, last_tok = None, None
+    for k in range(len(tokens) - 2):
+        a, mid, b = norms[k], norms[k + 1], norms[k + 2]
+        if a in WEEKDAYS and mid in {"se", "to", "till", "inda", "ಇಂದ", "-"} and b in WEEKDAYS:
+            lo, hi = WEEKDAYS[a], WEEKDAYS[b]
+            days = {d % 7 for d in range(lo, lo + ((hi - lo) % 7) + 1)}
+            used.update({k, k + 2})
+            first_tok, last_tok = k, k + 3
+            break
+    daily_words = {"roz", "rozana", "daily", "everyday", "pratidin", "dinaa", "ಪ್ರತಿದಿನ", "रोज", "रोज़ाना"}
+    if days is None:
+        for k, w in enumerate(norms):
+            if w in daily_words or (w in {"har", "every"} and k + 1 < len(norms) and norms[k + 1] in {"din", "day"}):
+                days = set(range(7))
+                first_tok, last_tok = k, k + 1
+                break
+            if w in {"har", "every"} and k + 1 < len(norms) and norms[k + 1] in WEEKDAYS:
+                days = {WEEKDAYS[norms[k + 1]]}
+                used.add(k + 1)
+                first_tok, last_tok = k, k + 2
+                break
+            if w == "weekdays":
+                days = {0, 1, 2, 3, 4}
+                first_tok, last_tok = k, k + 1
+                break
+    if days is None:
+        return None
+    # "Sunday off", "Sunday chhod ke", "except Sunday", "Sunday nahi"
+    for k, w in enumerate(norms):
+        if w in WEEKDAYS and k not in used:
+            around = set(norms[max(0, k - 1) : k + 3])
+            if around & {"off", "chhod", "chhodke", "except", "nahi", "chutti", "holiday", "bina"}:
+                days.discard(WEEKDAYS[w])
+                used.add(k)
+    if not days:
+        return None
+    start = today + timedelta(days=1)
+    if "kal" in norms or "tomorrow" in norms or "naale" in norms:
+        start = today + timedelta(days=1)
+    for _ in range(7):
+        if start.weekday() in days:
+            break
+        start += timedelta(days=1)
+    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    ordered = sorted(days)
+    if len(ordered) == 7:
+        label = "Every day"
+    elif ordered == list(range(ordered[0], ordered[-1] + 1)) and len(ordered) > 2:
+        label = f"Every {names[ordered[0]]}–{names[ordered[-1]]}"
+    else:
+        label = "Every " + ", ".join(names[d] for d in ordered)
+    off = [names[d] for d in range(7) if d not in days]
+    if len(ordered) >= 5 and off and len(ordered) != 5:
+        label = f"Every day except {', '.join(off)}"
+    s_i = first_tok if first_tok is not None else 0
+    e_i = last_tok if last_tok is not None else s_i + 1
+    fld = Field({"days": ordered, "label": label}, label, OK, tokens[s_i].start, tokens[e_i - 1].end)
+    return fld, start, used
+
+
+def _payment_claim(tokens: list[Token], text: str, money: dict[str, list[Candidate]]) -> Field | None:
+    """The customer says a payment is already made: "advance 500 bhej diya", "GPay kar diya"."""
+    norms = [t.norm for t in tokens]
+    for k, w in enumerate(norms):
+        if w not in PAY_DONE:
+            continue
+        window = range(max(0, k - 6), k)
+        if not any(norms[x] in PAY_CONTEXT or parse_number(tokens, x) for x in window):
+            continue
+        if any(norms[x] in PAY_FUTURE for x in range(max(0, k - 2), min(len(norms), k + 3))):
+            continue
+        if w in {"aa", "mila", "mile"} and not any(norms[x] in PAY_CONTEXT for x in window):
+            continue
+        method = next((PAY_METHODS[norms[x]] for x in window if norms[x] in PAY_METHODS), None)
+        amount = None
+        start_tok = min(x for x in window if norms[x] in PAY_CONTEXT or parse_number(tokens, x))
+        for role in ("advance", "amount", "total"):
+            for c in money.get(role, []):
+                if start_tok - 2 <= c.i < k:
+                    amount = c.value
+        label = " ".join(x for x in (f"₹{format_number(amount)}" if amount else "", f"by {method}" if method else "") if x)
+        display = f"{label or 'Payment'} (customer says paid)"
+        return Field(
+            {"amount": amount, "method": method},
+            display,
+            CHECK,
+            tokens[start_tok].start,
+            tokens[k].end,
+            "Customer says paid: check your UPI app",
+        )
+    return None
 
 
 def _address(tokens: list[Token], text: str) -> Candidate | None:
@@ -496,7 +1049,7 @@ def _address(tokens: list[Token], text: str) -> Candidate | None:
             return Candidate(label, label, s, e)
     # No keyword: look for place-name tokens ("Kuvempunagar", "12th cross, Saraswathipuram")
     date_words = set(WEEKDAYS) | set(RELATIVE_DAYS) | set(MONTHS)
-    road_parts = {"st", "nd", "rd", "th", "cross", "main", "stage", "block", "road", "phase", "sector"}
+    road_parts = {"st", "nd", "rd", "th", "cross", "main", "stage", "block", "road", "phase", "sector", "feet", "ft"}
 
     def joined(a: int, b: int) -> bool:
         """Adjacent tokens a, b belong to one address unless punctuation separates them.
@@ -511,14 +1064,14 @@ def _address(tokens: list[Token], text: str) -> Candidate | None:
             s = k
             while (
                 s > 0
-                and k - s < 3
+                and k - s < 4
                 and joined(s - 1, s)
                 and tokens[s - 1].norm not in date_words
                 and tokens[s - 1].norm not in ADDRESS_FILLER | ADDRESS_STOP | CORRECTION_MARKERS
                 and (
                     tokens[s - 1].text[:1].isupper()
                     or tokens[s - 1].norm.isdigit()
-                    or tokens[s - 1].norm in {"st", "nd", "rd", "th"}
+                    or tokens[s - 1].norm in {"st", "nd", "rd", "th", "feet", "ft"}
                 )
             ):
                 s -= 1
@@ -532,7 +1085,7 @@ def _address(tokens: list[Token], text: str) -> Candidate | None:
                     PLACE_SUFFIX.search(tokens[e].norm)
                     or tokens[e].text[:1].isupper()
                     or tokens[e].norm.isdigit()
-                    or tokens[e].norm in {"st", "nd", "rd", "th"}
+                    or tokens[e].norm in {"st", "nd", "rd", "th", "feet", "ft"}
                 )
             ):
                 e += 1
@@ -586,45 +1139,100 @@ def extract(text: str, today: date) -> Extraction:
     ex = Extraction()
     f = ex.fields
 
-    item = _pick(_items(tokens, text), tokens, text)
-    if item and item.status == CHECK:
-        # Several different items in one note is normal (cake + cupcakes); list them, owner checks.
-        items = _items(tokens, text)
-        item = Field(
-            [c.display for c in items],
-            ", ".join(c.display for c in items),
-            CHECK,
-            tokens[items[0].i].start,
-            tokens[items[-1].j - 1].end,
-            "More than one item: check quantities",
+    # Dates and times claim their numbers first, so "15 tareekh" or "5 baje" is never money.
+    recurrence = _recurrence(tokens, text, today)
+    rec_used = recurrence[2] if recurrence else set()
+    dates = [h for h in find_dates(tokens, today) if h.i not in rec_used]
+    times = find_times(tokens)
+    taken: set[int] = set()
+    for h in dates:
+        taken.update(range(h.i, h.j))
+    for h in times:
+        taken.update(range(h.i, h.j))
+    taken.update(rec_used)
+
+    qtys = _quantities(tokens, text, taken)
+    q_taken = {k for q in qtys for k in range(q.i, q.j)}
+    # "450 per blouse": the word after "per" names the unit of a rate, not another item
+    per_targets = {k + 1 for k, t in enumerate(tokens) if t.norm in {"per", "each", "prati"} and k + 1 < len(tokens)}
+    items = _items(tokens, text, qtys, taken | per_targets)
+    lines = _line_items(tokens, text, qtys, items)
+    ex.items = lines
+
+    named = [ln for ln in lines if ln.item]
+    if len(lines) == 1:
+        ln = lines[0]
+        if ln.item:
+            i_s, i_e = ln.item_span or (ln.start, ln.end)
+            f["item"] = Field(ln.item, ln.item, OK, i_s, i_e)
+        if ln.quantity:
+            qd = f"{format_number(ln.quantity['amount'])} {ln.quantity['unit']}"
+            q_s, q_e = ln.qty_span or (ln.start, ln.end)
+            f["quantity"] = Field(ln.quantity, qd, ln.status, q_s, q_e, ln.reason)
+    elif len(lines) > 1:
+        status = CHECK if any(ln.status == CHECK for ln in lines) else OK
+        reason = next((ln.reason for ln in lines if ln.status == CHECK), None)
+        f["item"] = Field(
+            [ln.item for ln in named], ", ".join(ln.item or "" for ln in named), status, lines[0].start, lines[-1].end, reason
         )
-    if item:
-        f["item"] = item
+        if all(ln.quantity for ln in lines):
+            qd = " + ".join(f"{format_number(ln.quantity['amount'])} {ln.quantity['unit']}" for ln in lines if ln.quantity)
+            f["quantity"] = Field([ln.quantity for ln in lines], qd, status, lines[0].start, lines[-1].end, reason)
 
-    qty = _pick(_quantities(tokens, text), tokens, text)
-    if qty:
-        f["quantity"] = qty
+    money = _money(tokens, text, taken | q_taken)
+    total = _pick(money["total"], tokens, text)
+    from_rates = _price_from_lines(lines, money["rate"], tokens)
+    if total:
+        f["price"] = total
+        if from_rates and abs(from_rates[0] - total.value) > 0.5:
+            total.status, total.reason = CHECK, f"Rates add up to ₹{format_number(from_rates[0])}"
+    elif from_rates:
+        amount, how, status = from_rates
+        r0 = money["rate"][0]
+        reason = how if status == OK else f"{how}: check if the rate was per piece"
+        f["price"] = Field(
+            amount, f"₹{format_number(amount)}", status, tokens[r0.i].start, tokens[money["rate"][-1].j - 1].end, reason
+        )
+    else:
+        plain = money["amount"] + [Candidate(c.value[0], c.display, c.i, c.j) for c in money["rate"]]
+        price = _pick(sorted(plain, key=lambda c: c.i), tokens, text)
+        if price:
+            f["price"] = price
 
-    prices, advances, advance_mentioned = _money(tokens)
-    price = _pick(prices, tokens, text)
-    if price:
-        f["price"] = price
-    adv = _pick(advances, tokens, text)
+    adv = _pick(money["advance"], tokens, text)
     if adv:
         f["advance"] = adv
-    elif advance_mentioned:
+    elif any(t.norm in ADVANCE_WORDS for t in tokens):
         k = next(k for k, t in enumerate(tokens) if t.norm in ADVANCE_WORDS)
         f["advance"] = Field(
             None, "Amount not said", CHECK, tokens[k].start, tokens[k].end, "Advance mentioned without an amount"
         )
 
-    dates = find_dates(tokens, today)
-    d = _pick([Candidate(h.value, format_date(h.value, today), h.i, h.j) for h in dates], tokens, text)
-    if d:
-        d.value = d.value.isoformat()
-        f["delivery_date"] = d
+    paid = _payment_claim(tokens, text, money)
+    if paid:
+        f["paid"] = paid
+        if "advance" in f and f["advance"].value is None and paid.value.get("amount"):
+            f["advance"] = Field(paid.value["amount"], f"₹{format_number(paid.value['amount'])}", OK, paid.start, paid.end)
 
-    times = find_times(tokens)
+    if recurrence:
+        rec_field, start, _ = recurrence
+        f["recurrence"] = rec_field
+        explicit = [h for h in dates if h.value >= today]
+        first = explicit[0].value if explicit else start
+        f["delivery_date"] = Field(
+            first.isoformat(),
+            format_date(first, today),
+            OK,
+            rec_field.start,
+            rec_field.end,
+            f"First delivery; repeats {rec_field.display.lower()}",
+        )
+    else:
+        d = _pick([Candidate(h.value, format_date(h.value, today), h.i, h.j) for h in dates], tokens, text)
+        if d:
+            d.value = d.value.isoformat()
+            f["delivery_date"] = d
+
     t = _pick([Candidate(h.value, format_time(h.value), h.i, h.j) for h in times], tokens, text)
     if t:
         t.value = t.value.strftime("%H:%M")

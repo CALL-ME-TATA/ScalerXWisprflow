@@ -48,11 +48,25 @@ def _value(fields: dict[str, Any], key: str) -> Any:
     return f.get("value")
 
 
-def order_summary(fields: dict[str, Any], today: date | None = None) -> list[str]:
+def _money(v: float) -> str:
+    return f"₹{v:,.0f}" if float(v) == int(float(v)) else f"₹{v:,.2f}"
+
+
+def order_summary(fields: dict[str, Any], today: date | None = None, items: list[dict[str, Any]] | None = None) -> list[str]:
     lines: list[str] = []
     item = fields.get("item") or {}
     qty = fields.get("quantity") or {}
-    if item.get("value") or qty.get("value"):
+    priced = [i for i in items or [] if i.get("item") or i.get("quantity")]
+    if len(priced) > 1:
+        lines.append("Order:")
+        for i in priced:
+            extra = f" ({_money(i['total'])})" if i.get("total") else ""
+            lines.append(f"- {i.get('display') or i.get('item')}{extra}")
+    elif priced and priced[0].get("unit_price") and priced[0].get("quantity"):
+        i = priced[0]
+        amt = i["quantity"]["amount"]
+        lines.append(f"Order: {i.get('display')} ({amt:g} × {_money(i['unit_price'])})")
+    elif item.get("value") or qty.get("value"):
         q = qty.get("display") if qty.get("value") else ""
         it = item.get("display") if item.get("value") else ""
         what = q if it and q.lower().endswith(str(it).lower()) else " ".join(x for x in [q, it] if x)
@@ -66,15 +80,18 @@ def order_summary(fields: dict[str, Any], today: date | None = None) -> list[str
             hh, mm = tm.split(":")
             when.append(format_time(time(int(hh), int(mm))))
         lines.append("Delivery: " + ", ".join(when))
+    rec = fields.get("recurrence") or {}
+    if rec.get("display"):
+        lines.append(f"Repeats: {rec['display']}")
     if _value(fields, "address"):
         lines.append(f"Address: {_value(fields, 'address')}")
     notes = _value(fields, "notes")
     if notes:
         lines.append("Notes: " + ("; ".join(notes) if isinstance(notes, list) else str(notes)))
     if _value(fields, "price"):
-        lines.append(f"Total: ₹{_value(fields, 'price'):g}")
+        lines.append(f"Total: {_money(_value(fields, 'price'))}")
     if _value(fields, "advance"):
-        lines.append(f"Advance: ₹{_value(fields, 'advance'):g}")
+        lines.append(f"Advance: {_money(_value(fields, 'advance'))}")
     return lines
 
 
@@ -87,9 +104,10 @@ def build_confirmation(
     vpa: str | None,
     customer_phone: str | None = None,
     today: date | None = None,
+    items: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     lines = [clean_reply(reply)] if reply and reply.strip() else []
-    lines += [""] + order_summary(fields, today)
+    lines += [""] + order_summary(fields, today, items)
     amount = _value(fields, "advance")
     link = None
     if valid_vpa(vpa):

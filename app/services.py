@@ -18,7 +18,7 @@ from .db import Database
 from .llm import llm_extract, merge
 from .nlp.commands import Proposal, parse_command, readback
 from .nlp.dates import format_date
-from .nlp.extract import MISSING, Field, extract, merge_cross_check
+from .nlp.extract import MISSING, Extraction, Field, extract, merge_cross_check
 from .nlp.i18n import t
 from .nlp.messages import build_confirmation
 from .nlp.query import parse_query
@@ -100,6 +100,33 @@ def place_in_audio(
     return "exact" if located and placed == len(located) else "estimated"
 
 
+# ---------------------------------------------------------------- money
+def _num(v: Any) -> float | None:
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def order_total(order: dict[str, Any]) -> float | None:
+    """The order's total: the spoken total, else the sum of line-item totals."""
+    price = _num((order.get("fields", {}).get("price") or {}).get("value"))
+    if price is not None:
+        return price
+    totals = [_num(i.get("total")) for i in order.get("items") or []]
+    if totals and all(x is not None for x in totals):
+        return float(sum(totals))  # type: ignore[arg-type]
+    return None
+
+
+def order_paid(order: dict[str, Any]) -> float:
+    """Money the owner has confirmed as received."""
+    paid = sum(_num(p.get("amount")) or 0 for p in order.get("payments") or [] if p.get("confirmed"))
+    if not paid and order.get("advance_paid"):
+        paid = _num((order.get("fields", {}).get("advance") or {}).get("value")) or 0
+    return float(paid)
+
+
 # ---------------------------------------------------------------- service
 class OrderService:
     def __init__(self, settings: Settings, db: Database):
@@ -130,14 +157,15 @@ class OrderService:
         return {"delivery_date": d, "delivery_time": tm}
 
     def _order_extras(self, data: dict[str, Any], ex: Any) -> dict[str, Any]:
-        """Columns derived from an extraction besides the fields (line items, recurrence, payments)."""
-        return {}
+        """Columns derived from an extraction besides the fields: line items and recurrence."""
+        rec = (data.get("recurrence") or {}).get("value")
+        return {"items": ex.items_dict(), "recurrence": rec}
 
-    def _extract(self, text: str, today: date) -> dict[str, Field]:
+    def _extract(self, text: str, today: date) -> Extraction:
         ex = extract(text, today)
         if self.settings.llm_enabled:
             ex = merge(ex, llm_extract(self.settings, text, today))
-        return ex.fields
+        return ex
 
     # create
     def create_from_text(self, text: str, customer_id: int | None) -> dict[str, Any]:
@@ -149,8 +177,8 @@ class OrderService:
         if customer_id is not None and not self.db.get_customer(customer_id):
             raise Invalid("Unknown customer")
         today = self.settings.today()
-        fields = self._extract(text, today)
-        data = {k: asdict(f) for k, f in fields.items()}
+        ex = self._extract(text, today)
+        data = {k: asdict(f) for k, f in ex.fields.items()}
         oid = self.db.create_order(
             source="text",
             state="draft",
@@ -159,6 +187,7 @@ class OrderService:
             fields=data,
             customer_id=customer_id,
             timing="none",
+            **self._order_extras(data, ex),
             **self._denormalise(data),
         )
         return self.db.update_order(oid, self.settings.now_iso()) or {}
@@ -229,6 +258,7 @@ class OrderService:
             if self.settings.llm_enabled:
                 ex = merge(ex, llm_extract(self.settings, primary.text, today))
             timing = place_in_audio(ex.fields, primary, alt, alt_ex, info.seconds)
+            align({str(i): ln for i, ln in enumerate(ex.items)}, primary.text, primary.words, info.seconds)
             data = {k: asdict(f) for k, f in ex.fields.items()}
             engines = primary_mode + (f"+{self.settings.second_asr_mode}" if alt else "")
             self.db.update_order(
@@ -320,6 +350,7 @@ class OrderService:
             vpa=s.get("upi_vpa"),
             customer_phone=order.get("customer_phone"),
             today=self.settings.today(),
+            items=order.get("items"),
         )
         self.db.update_order(order_id, self.settings.now_iso(), state="confirmed", message=result["message"])
         self._release_audio(order_id)
@@ -405,6 +436,34 @@ class OrderService:
             )
             label = self._when_label(when, today, lang)
             answer = t("count_orders", lang, n=len(orders), when=label) if orders else t("no_orders", lang)
+        elif q.intent in ("count_by_range", "list_by_range"):
+            orders = self.db.list_orders(
+                states=OPEN_STATES + ["delivered"],
+                from_date=q.date_from.isoformat() if q.date_from else None,
+                to_date=q.date_to.isoformat() if q.date_to else None,
+                limit=300,
+            )
+            label = t(q.period or "upcoming", lang)
+            answer = t("count_orders", lang, n=len(orders), when=label) if orders else t("no_orders", lang)
+        elif q.intent == "revenue":
+            orders = self.db.list_orders(
+                states=["confirmed", "delivered"],
+                from_date=q.date_from.isoformat() if q.date_from else None,
+                to_date=q.date_to.isoformat() if q.date_to else None,
+                limit=1000,
+            )
+            total = sum(order_total(o) or 0 for o in orders)
+            received = sum(order_paid(o) for o in orders)
+            when = (
+                t(q.period, lang)
+                if q.period
+                else self._when_label(q.date_from, today, lang)
+                if q.date_from
+                else t("so_far", lang)
+            )
+            answer = t(
+                "revenue", lang, when=when[:1].upper() + when[1:], n=len(orders), total=f"{total:g}", received=f"{received:g}"
+            )
         elif q.intent == "customer_field":
             customers = self.db.find_customers(q.customer or "")
             orders = self.db.list_orders(customer_ids=[c["id"] for c in customers], limit=5)

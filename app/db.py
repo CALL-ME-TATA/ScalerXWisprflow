@@ -217,6 +217,7 @@ class Database:
         states: list[str] | None = None,
         on_date: str | None = None,
         from_date: str | None = None,
+        to_date: str | None = None,
         customer_ids: list[int] | None = None,
         ids: list[int] | None = None,
         limit: int = 100,
@@ -228,7 +229,10 @@ class Database:
         if on_date:
             where.append("o.delivery_date = ?")
             args.append(on_date)
-        if from_date:
+        if from_date and to_date:
+            where.append("o.delivery_date BETWEEN ? AND ?")
+            args += [from_date, to_date]
+        elif from_date:
             where.append("(o.delivery_date >= ? OR o.delivery_date IS NULL)")
             args.append(from_date)
         if customer_ids is not None:
