@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -123,9 +124,16 @@ class Settings(BaseSettings):
         return self.now().isoformat(timespec="seconds")
 
 
+def serverless() -> bool:
+    """Vercel (and AWS Lambda) only allow writing under /tmp."""
+    return bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+
+
 @lru_cache
 def get_settings() -> Settings:
     s = Settings()
+    if serverless() and "DATA_DIR" not in os.environ:
+        s.data_dir = Path("/tmp/pakka")
     s.data_dir.mkdir(parents=True, exist_ok=True)
     s.audio_dir.mkdir(parents=True, exist_ok=True)
     return s

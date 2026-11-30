@@ -109,6 +109,7 @@ The held-out number is the honest one. Most of its misses are prices built from 
 Judges need an **https** address: Android only offers an installed app in the share sheet over https, and pay links must be https.
 
 - **Render:** Dashboard → New → Blueprint → this repo. [`render.yaml`](render.yaml) sets up the Docker service, a 1 GB disk and a health check. Paste `WISPR_API_KEY` (and `SARVAM_API_KEY`, `PUBLIC_URL`) in the dashboard.
+- **Vercel:** import the repo in Vercel (or run `vercel` in the folder). No settings are needed: Vercel finds the FastAPI app in `app/main.py` (also set in `pyproject.toml`), and ffmpeg comes from the `imageio-ffmpeg` package. Add `WISPR_API_KEY` under Settings → Environment Variables. On Vercel the database lives in `/tmp`, so orders reset when the function restarts and are not shared between instances; that is fine for a demo, but use Render, Fly or Docker for a real shop.
 - **Fly.io (Mumbai):** the steps are at the top of [`fly.toml`](fly.toml); one machine stays warm so a shared note is read at once.
 
 To try it from a phone: open the address in Chrome → menu → *Install app*. In WhatsApp, long-press a voice note → Share → Pakka.

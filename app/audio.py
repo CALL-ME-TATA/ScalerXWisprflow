@@ -28,15 +28,28 @@ class AudioError(Exception):
     pass
 
 
+def ffmpeg_path() -> str | None:
+    """System ffmpeg, else the static build from imageio-ffmpeg (used on Vercel)."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # noqa: BLE001 - not installed or no build for this platform
+        return None
+
+
 def ffmpeg_available() -> bool:
-    return shutil.which("ffmpeg") is not None
+    return ffmpeg_path() is not None
 
 
 def convert_to_wav(src: Path, dst: Path, max_seconds: int) -> None:
     if not ffmpeg_available():
         raise AudioError("ffmpeg is not installed on the server")
     cmd = [
-        "ffmpeg",
+        ffmpeg_path() or "ffmpeg",
         "-nostdin",
         "-hide_banner",
         "-loglevel",

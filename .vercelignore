@@ -1,0 +1,14 @@
+# Only the app and its dependency files are needed on Vercel.
+.git
+.github
+tests
+eval
+demo
+scripts
+data
+docs
+*.md
+Dockerfile
+docker-compose.yml
+render.yaml
+fly.toml

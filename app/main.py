@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import threading
 import time
 import uuid
 from collections import OrderedDict, deque
@@ -56,14 +57,27 @@ def build_service(settings: Settings) -> OrderService:
     return OrderService(settings, db)
 
 
+_start_lock = threading.Lock()
+
+
+def boot(app: FastAPI, force: bool = False) -> None:
+    """Open the database and seed demo data once. Also called on first request, for hosts
+    (some serverless platforms) that do not run the lifespan hook."""
+    with _start_lock:
+        if getattr(app.state, "service", None) is not None and not force:
+            return
+        settings = get_settings()
+        setup_logging(settings.log_level)
+        service = build_service(settings)
+        service.seed()
+        app.state.settings = settings
+        app.state.service = service
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    settings = get_settings()
-    setup_logging(settings.log_level)
-    service = build_service(settings)
-    service.seed()
-    app.state.service = service
-    app.state.settings = settings
+    boot(app, force=True)
+    settings = app.state.settings
     logging.getLogger("pakka").info(
         "Pakka %s started (speech=%s, llm=%s, ffmpeg=%s)",
         __version__,
@@ -121,6 +135,8 @@ _hits = _limiter  # tests clear it between runs
 
 @app.middleware("http")
 async def guard(request: Request, call_next: Any) -> Response:
+    if getattr(request.app.state, "service", None) is None:
+        boot(request.app)  # the host skipped lifespan
     settings: Settings = request.app.state.settings
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
     path = request.url.path

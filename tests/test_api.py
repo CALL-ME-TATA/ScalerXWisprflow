@@ -337,3 +337,41 @@ def test_balance_due_and_payments(client):
     o = client.delete(f"/api/orders/{o['id']}/payments/1").json()
     assert o["money"]["due"] == 900
     assert client.post(f"/api/orders/{o['id']}/payments", json={"amount": -5}).status_code == 422
+
+
+def test_starts_without_lifespan_like_vercel(tmp_path, monkeypatch):
+    """Serverless hosts may skip the lifespan hook: the first request starts the app."""
+    import asyncio
+
+    import httpx
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("ACCESS_TOKEN", raising=False)
+    get_settings.cache_clear()
+    from app.main import _hits, app
+
+    _hits.clear()
+    app.state.service = None
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            assert (await c.get("/api/health")).status_code == 200
+            assert "Pakka" in (await c.get("/")).text
+            r = await c.post("/api/orders/text", json={"text": "ek kilo cake kal shaam 6 baje"})
+            assert r.status_code == 201
+
+    asyncio.run(go())
+    assert (tmp_path / "pakka.db").exists()
+    get_settings.cache_clear()
+
+
+def test_serverless_uses_tmp(monkeypatch):
+    from app.config import get_settings as gs
+
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    gs.cache_clear()
+    try:
+        assert str(gs().data_dir) == "/tmp/pakka"
+    finally:
+        gs.cache_clear()
