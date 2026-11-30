@@ -1463,6 +1463,34 @@ dialog form {
   font-size: var(--t-m);
   font-weight: 500;
 }
+.dialog-listen {
+  margin: 0.9rem 0 0;
+  padding-left: 1.4rem;
+  position: relative;
+  font-size: var(--t-s);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.dialog-listen::before {
+  content: "";
+  position: absolute;
+  left: 0.2rem;
+  top: 0.35em;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--led-dim);
+}
+.dialog-listen.on::before {
+  background: var(--red);
+  animation: listen-pulse 1s ease-in-out infinite;
+}
+@keyframes listen-pulse {
+  50% {
+    transform: scale(1.35);
+    opacity: 0.6;
+  }
+}
 .dialog-actions {
   display: flex;
   gap: 0.6rem;

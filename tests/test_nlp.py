@@ -289,3 +289,33 @@ def test_multi_item_confirmation_lists_each_line():
         order_id=3, fields=ex.to_dict(), reply="", business_name="B", vpa="", today=DEC1, items=ex.items_dict()
     )
     assert "- 1 kg chocolate cake" in r["message"] and "- 12 pcs cupcakes" in r["message"]
+
+
+@pytest.mark.parametrize(
+    "said,expected",
+    [
+        ("haan", "yes"),
+        ("Haan ji, bilkul sahi hai", "yes"),
+        ("theek hai", "yes"),
+        ("sahi hai na", "yes"),  # "na" here is a tag, not a no
+        ("हाँ ठीक है", "yes"),
+        ("houdu sari", "yes"),
+        ("ಹೌದು", "yes"),
+        ("yes correct", "yes"),
+        ("nahi nahi galat hai", "no"),
+        ("sahi nahi hai", "no"),
+        ("sari illa", "no"),
+        ("ಇಲ್ಲ", "no"),
+        ("नहीं", "no"),
+        ("not right", "no"),
+        ("beda", "no"),
+        ("haan nahi", None),  # mixed: ask again, never guess yes
+        ("ok ruko", None),
+        ("kal subah", None),
+        ("", None),
+    ],
+)
+def test_spoken_yes_no(said, expected):
+    from app.nlp.yesno import classify
+
+    assert classify(said) == expected

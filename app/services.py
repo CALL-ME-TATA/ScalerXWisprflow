@@ -22,6 +22,9 @@ from .nlp.extract import MISSING, Extraction, Field, extract, merge_cross_check
 from .nlp.i18n import t
 from .nlp.messages import build_confirmation
 from .nlp.query import parse_query
+from .nlp.yesno import NO as NO_WORDS
+from .nlp.yesno import YES as YES_WORDS
+from .nlp.yesno import classify as classify_yes_no
 from .wispr import DictationContext, WisprClient, WisprError
 
 log = logging.getLogger("pakka.service")
@@ -428,13 +431,21 @@ class OrderService:
             info = audio.analyse(wav)
             if info.voiced_seconds < 0.3:
                 raise Invalid("No speech heard. Hold the mic and speak.")
-            ctx = DictationContext(purpose=purpose, dictionary=self.dictionary(), before_text=before_text or "")
+            if purpose == "confirm":
+                # A one-word answer to what Pakka just read out: give Wispr the question, not a textbox.
+                ctx = DictationContext(purpose=purpose, dictionary=sorted(YES_WORDS | NO_WORDS))
+                if before_text:
+                    ctx.conversation_id = f"readback-{order_id or 0}"
+                    ctx.participants = ["Pakka"]
+                    ctx.messages = [{"role": "human", "content": before_text[:1000]}]
+            else:
+                ctx = DictationContext(purpose=purpose, dictionary=self.dictionary(), before_text=before_text or "")
             s = self.app_settings()
             if s.get("business_name"):
                 ctx.user_first_name = s["business_name"].split()[0]
             if order_id is not None:
                 order = self._get(order_id)
-                if purpose == "reply" and order.get("transcript"):
+                if purpose == "reply" and order.get("transcript") and not ctx.messages:
                     who = order.get("customer_name") or "Customer"
                     ctx.conversation_id = f"order-{order_id}"
                     ctx.participants = [who]
@@ -453,6 +464,10 @@ class OrderService:
         finally:
             tmp.unlink(missing_ok=True)
             wav.unlink(missing_ok=True)
+
+    def answer_yes_no(self, text: str) -> dict[str, Any]:
+        """Classify a spoken answer to a read-back. None means ask again."""
+        return {"answer": classify_yes_no(text), "heard": (text or "").strip()[:200]}
 
     # questions
     def ask(self, text: str, lang: str) -> dict[str, Any]:

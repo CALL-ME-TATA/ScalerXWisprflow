@@ -387,7 +387,7 @@ async def dictate(
     service: OrderService = Depends(svc),
 ) -> dict[str, Any]:
     """The owner's speech -> clean text through the Wispr Flow API, with business context."""
-    if purpose not in ("ask", "fix", "reply", "note"):
+    if purpose not in ("ask", "fix", "reply", "note", "confirm"):
         raise HTTPException(422, "Unknown purpose")
     if not service.settings.wispr_enabled:
         raise HTTPException(503, "Wispr Flow key not set: add WISPR_API_KEY, or dictate with the Wispr Flow app")
@@ -406,6 +406,42 @@ async def dictate(
         )
     except WisprKeyNotSet as exc:
         raise HTTPException(503, str(exc)) from exc
+
+
+@app.post("/api/yesno")
+async def yes_no(
+    file: UploadFile | None = File(default=None),
+    text: str = Form(default="", max_length=500),
+    lang: str = Form(default="hi"),
+    readback: str = Form(default="", max_length=1000),
+    order_id: int | None = Form(default=None),
+    service: OrderService = Depends(svc),
+) -> dict[str, Any]:
+    """The owner's spoken haan / nahi after a read-back.
+
+    Send the browser's own transcript as text, or the recording as file (heard by Wispr Flow
+    with the read-back as context). The answer is yes, no, or null when unclear.
+    """
+    if file is not None:
+        if not service.settings.wispr_enabled:
+            raise HTTPException(503, "Wispr Flow key not set: tap Yes or No instead")
+        content = await file.read(5 * 1024 * 1024 + 1)
+        if len(content) > 5 * 1024 * 1024:
+            raise HTTPException(413, "Recording is too long")
+        try:
+            heard = run(
+                service.dictate,
+                content,
+                file.filename or "answer.webm",
+                "confirm",
+                lang if lang in ("en", "hi", "kn") else "hi",
+                order_id,
+                readback,
+            )
+        except WisprKeyNotSet as exc:
+            raise HTTPException(503, str(exc)) from exc
+        text = heard["text"]
+    return service.answer_yes_no(text)
 
 
 # ------------------------------------------------------------------ questions

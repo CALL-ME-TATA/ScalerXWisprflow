@@ -159,3 +159,42 @@ def test_dictate_rejects_silence(client, monkeypatch, tmp_path, wispr_mock):
     with client() as c:
         r = c.post("/api/dictate", files={"file": ("s.wav", silent.read_bytes(), "audio/wav")}, data={"purpose": "ask"})
         assert r.status_code == 422 and "No speech" in r.json()["detail"]
+
+
+@needs_ffmpeg
+def test_spoken_answer_through_wispr(client, monkeypatch, tmp_path):
+    """The owner's spoken answer goes to Wispr Flow with the read-back as the conversation."""
+    monkeypatch.setenv("WISPR_API_KEY", "wk_live")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"text": "Haan ji, sahi hai.", "detected_language": "hi", "total_time": 300})
+
+    original = WisprClient.__init__
+    monkeypatch.setattr(
+        WisprClient,
+        "__init__",
+        lambda self, settings, client=None: original(self, settings, httpx.Client(transport=httpx.MockTransport(handler))),
+    )
+    captured.clear()
+    with client() as c:
+        r = c.post(
+            "/api/yesno",
+            files={"file": ("a.wav", _wav(tmp_path / "a.wav"), "audio/wav")},
+            data={"lang": "hi", "readback": "Time shaam 5 baje kar dun? Sahi hai?"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json() == {"answer": "yes", "heard": "Haan ji, sahi hai."}
+        ctx = captured["body"]["context"]
+        assert ctx["conversation"]["participants"] == ["Pakka"]
+        assert "Sahi hai?" in ctx["conversation"]["messages"][0]["content"]
+        assert "haan" in ctx["dictionary_context"] and "illa" in ctx["dictionary_context"]
+
+
+def test_spoken_answer_needs_key_for_audio(client, monkeypatch, tmp_path):
+    monkeypatch.delenv("WISPR_API_KEY", raising=False)
+    with client() as c:
+        r = c.post("/api/yesno", files={"file": ("a.wav", b"RIFF0000", "audio/wav")})
+        assert r.status_code == 503
+        # the browser's own transcript still works without any key
+        assert c.post("/api/yesno", data={"text": "nahi, galat hai"}).json()["answer"] == "no"

@@ -64,6 +64,10 @@ const I18N = {
       "The audio is not clear. Play it, or ask the customer to send it again.",
     failed: "This note could not be read.",
     is_this_right: "Is this right?",
+    say_yes_no: "Say “yes” or “no”, or tap",
+    listening_short: "Listening…",
+    not_caught: "Didn’t catch that. Say “yes” or “no” again.",
+    heard_you: "Heard",
     yes: "Yes, save",
     no: "No",
     saved: "Saved",
@@ -155,6 +159,10 @@ const I18N = {
       "Awaaz saaf nahi hai. Note suniye, ya customer se dobara bhejne ko kahiye.",
     failed: "Ye note padh nahi paaya.",
     is_this_right: "Sahi hai?",
+    say_yes_no: "“Haan” ya “nahi” boliye, ya tap kijiye",
+    listening_short: "Sun raha hai…",
+    not_caught: "Samajh nahi aaya. Phir se “haan” ya “nahi” boliye.",
+    heard_you: "Suna",
     yes: "Haan, save karo",
     no: "Nahi",
     saved: "Save ho gaya",
@@ -245,6 +253,10 @@ const I18N = {
     unclear: "ಧ್ವನಿ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ.",
     failed: "ಈ ನೋಟ್ ಓದಲಾಗಲಿಲ್ಲ.",
     is_this_right: "ಸರಿನಾ?",
+    say_yes_no: "“ಹೌದು” ಅಥವಾ “ಇಲ್ಲ” ಎನ್ನಿ, ಅಥವಾ ಒತ್ತಿ",
+    listening_short: "ಕೇಳುತ್ತಿದೆ…",
+    not_caught: "ಅರ್ಥ ಆಗಲಿಲ್ಲ. ಮತ್ತೆ “ಹೌದು” ಅಥವಾ “ಇಲ್ಲ” ಎನ್ನಿ.",
+    heard_you: "ಕೇಳಿದ್ದು",
     yes: "ಹೌದು, ಉಳಿಸಿ",
     no: "ಇಲ್ಲ",
     saved: "ಉಳಿಸಲಾಗಿದೆ",
@@ -439,28 +451,174 @@ function toast(msg, ms = 2600) {
   toast.t = setTimeout(() => (el.hidden = true), ms);
 }
 
+// Resolves when the voice has finished, so listening never hears Pakka's own read-back.
 function speak(text) {
-  if (!("speechSynthesis" in window) || !text) return;
+  if (!("speechSynthesis" in window) || !text) return Promise.resolve();
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = SPEECH_LANG[state.lang] || "hi-IN";
   u.rate = 0.95;
-  window.speechSynthesis.speak(u);
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(guard);
+      resolve();
+    };
+    // some phones never fire "end" when no voice exists for the language
+    const guard = setTimeout(done, 1500 + text.length * 90);
+    u.onend = done;
+    u.onerror = done;
+    window.speechSynthesis.speak(u);
+  });
 }
 
-function confirmDialog(title, body, { yes, no } = {}) {
+// ------------------------------------------------------------------ spoken yes / no
+// Listens once for a short answer. The browser's own recogniser is used when there is one;
+// otherwise a short clip goes to Wispr Flow. The server decides yes / no / unclear.
+function canListen() {
+  const hasBrowser = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const hasWispr =
+    state.config.wispr && !!navigator.mediaDevices && "MediaRecorder" in window;
+  return hasBrowser || hasWispr;
+}
+
+function listenOnce(signal, { readback, orderId }) {
+  const Recognition =
+    window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (Recognition) {
+    return new Promise((resolve) => {
+      const rec = new Recognition();
+      rec.lang = SPEECH_LANG[state.lang] || "hi-IN";
+      rec.interimResults = false;
+      rec.maxAlternatives = 3;
+      let heard = "";
+      rec.onresult = (e) => (heard = e.results[0][0].transcript || "");
+      rec.onerror = () => resolve(null);
+      rec.onend = () => resolve(heard ? { text: heard } : null);
+      signal.addEventListener("abort", () => rec.abort(), { once: true });
+      rec.start();
+    });
+  }
+  return recordShortAnswer(signal).then((blob) => {
+    if (!blob) return null;
+    const fd = new FormData();
+    fd.append("file", blob, "answer.webm");
+    fd.append("lang", state.lang);
+    fd.append("readback", readback || "");
+    if (orderId) fd.append("order_id", orderId);
+    return { form: fd };
+  });
+}
+
+// Records until about a second of quiet after speech, or five seconds at most.
+async function recordShortAnswer(signal) {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+  } catch {
+    return null;
+  }
+  const chunks = [];
+  const rec = new MediaRecorder(stream);
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const analyser = ctx.createAnalyser();
+  ctx.createMediaStreamSource(stream).connect(analyser);
+  const buf = new Uint8Array(analyser.fftSize);
+  let spoke = false;
+  let quietSince = performance.now();
+  const started = performance.now();
+  return new Promise((resolve) => {
+    const finish = () => rec.state === "recording" && rec.stop();
+    const tick = setInterval(() => {
+      analyser.getByteTimeDomainData(buf);
+      let peak = 0;
+      for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      const now = performance.now();
+      if (peak > 18) {
+        spoke = true;
+        quietSince = now;
+      }
+      if ((spoke && now - quietSince > 1000) || now - started > 5000) finish();
+    }, 80);
+    signal.addEventListener("abort", finish, { once: true });
+    rec.onstop = () => {
+      clearInterval(tick);
+      stream.getTracks().forEach((t) => t.stop());
+      ctx.close();
+      resolve(
+        spoke && !signal.aborted
+          ? new Blob(chunks, { type: rec.mimeType || "audio/webm" })
+          : null,
+      );
+    };
+    rec.start();
+  });
+}
+
+async function hearYesNo(signal, opts) {
+  const got = await listenOnce(signal, opts);
+  if (!got || signal.aborted) return { answer: null, heard: "" };
+  const fd = got.form || new FormData();
+  if (got.text) {
+    fd.append("text", got.text);
+    fd.append("lang", state.lang);
+  }
+  try {
+    return await api("/api/yesno", { method: "POST", body: fd });
+  } catch {
+    return { answer: null, heard: got.text || "" };
+  }
+}
+
+function confirmDialog(title, body, { yes, no, listen = false, readback, orderId } = {}) {
   const dlg = $("#dialog");
   $("#dialog-title").textContent = title;
+  const status = h("p", { class: "dialog-listen", "aria-live": "polite" });
+  const voice = listen && canListen();
   $("#dialog-body").replaceChildren(
     body instanceof Node ? body : document.createTextNode(body || ""),
+    ...(voice ? [status] : []),
   );
   $("#dialog-yes").textContent = yes || tr("yes");
   $("#dialog-no").textContent = no || tr("no");
+  const stop = new AbortController();
   return new Promise((resolve) => {
-    dlg.addEventListener("close", () => resolve(dlg.returnValue === "yes"), {
-      once: true,
-    });
+    dlg.addEventListener(
+      "close",
+      () => {
+        stop.abort(); // a tap ends the listening
+        resolve(dlg.returnValue === "yes");
+      },
+      { once: true },
+    );
+    dlg.returnValue = "";
     dlg.showModal();
+    if (!voice) {
+      if (listen) speak(readback);
+      return;
+    }
+    // Read the question out, then listen; two tries, then the buttons are the way.
+    (async () => {
+      status.textContent = tr("say_yes_no");
+      await speak(readback || (typeof body === "string" ? body : ""));
+      for (let attempt = 0; attempt < 2 && !stop.signal.aborted; attempt++) {
+        status.classList.add("on");
+        status.textContent = tr("listening_short");
+        const r = await hearYesNo(stop.signal, { readback, orderId });
+        status.classList.remove("on");
+        if (stop.signal.aborted) return;
+        if (r.answer === "yes" || r.answer === "no") {
+          status.textContent = `${tr("heard_you")}: “${r.heard}”`;
+          setTimeout(() => dlg.open && dlg.close(r.answer), 450);
+          return;
+        }
+        status.textContent = tr("not_caught");
+        if (attempt === 0) await speak(tr("not_caught"));
+      }
+      if (!stop.signal.aborted) status.textContent = tr("say_yes_no");
+    })();
   });
 }
 
@@ -1595,12 +1753,18 @@ async function viewOrder(root, id) {
             const p = await api(`/api/orders/${o.id}/command`, {
               json: { text, lang: state.lang },
             });
-            speak(p.readback);
             if (!p.understood) {
+              speak(p.readback);
               toast(p.readback);
               return;
             }
-            if (!(await confirmDialog(tr("is_this_right"), p.readback))) return;
+            // Spoken loop: read back, then listen for haan / nahi (taps still work).
+            const ok = await confirmDialog(tr("is_this_right"), p.readback, {
+              listen: true,
+              readback: p.readback,
+              orderId: o.id,
+            });
+            if (!ok) return;
             await api(`/api/orders/${o.id}/apply`, {
               json: { changes: p.changes, mark_paid: p.mark_paid },
             });
