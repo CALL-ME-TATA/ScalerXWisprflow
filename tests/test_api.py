@@ -62,8 +62,18 @@ def test_full_text_flow(client):
     client.put("/api/settings", json={"business_name": "Riya Bakes", "upi_vpa": "riya@okaxis"})
     r = client.post(f"/api/orders/{o['id']}/confirm", json={"reply": "haan ji ho jayega", "lang": "en"}).json()
     assert r["order"]["state"] == "confirmed"
-    assert "upi://pay?pa=riya@okaxis" in r["message"]
+    # WhatsApp does not open upi:// links, so the message carries the https pay page
+    assert "Pay ₹500 advance by UPI: http://testserver/pay/" in r["message"]
+    assert r["upi_link"].startswith("upi://pay?pa=riya@okaxis") and "am=500" in r["upi_link"]
     assert r["whatsapp_link"].startswith("https://wa.me/919845000001")
+    assert "Address: Kuvempunagar" in r["message"]
+    page = client.get(r["pay_url"].replace("http://testserver", ""))
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    assert "Riya Bakes" in page.text and "₹500" in page.text and "upi://pay?pa=riya@okaxis" in page.text
+    assert "<svg" in page.text and "9845000001" not in page.text  # QR code, and no phone number
+    assert "Kuvempunagar" not in page.text  # nor the address
+    assert page.headers["cache-control"] == "no-store"
+    assert client.get("/pay/0123456789abcdef0123").status_code == 404
 
     a = client.post("/api/ask", json={"text": "Ramesh ka address kya tha?", "lang": "en"}).json()
     assert a["intent"] == "customer_field" and "Kuvempunagar" in a["answer"]
@@ -299,3 +309,31 @@ def test_followup_cancel(client):
     assert note["followup"]["kind"] == "cancel"
     done = client.post(f"/api/orders/{note['id']}/followup/merge", json={"target_id": first["id"]}).json()
     assert done["state"] == "cancelled"
+
+
+def test_balance_due_and_payments(client):
+    client.put("/api/settings", json={"business_name": "Riya Bakes", "upi_vpa": "riya@okaxis"})
+    o = client.post("/api/orders/text", json={"text": "2 kilo cake kal shaam 5 baje, total 1200, advance 300"}).json()
+    m = o["money"]
+    assert (m["total"], m["paid"], m["due"], m["due_kind"]) == (1200, 0, 300, "advance")
+    o = client.post(f"/api/orders/{o['id']}/payments", json={"amount": 300, "method": "cash"}).json()
+    assert o["money"]["due"] == 900 and o["money"]["due_kind"] == "balance" and o["money"]["balance"] == 900
+    client.post(f"/api/orders/{o['id']}/confirm", json={"reply": "", "lang": "en"})
+    a = client.post("/api/ask", json={"text": "kiska payment baaki hai", "lang": "en"}).json()
+    assert len(a["orders"]) == 1 and "900" in a["answer"]
+    link = client.post(f"/api/orders/{o['id']}/pay-link").json()["url"]
+    assert "₹900" in client.get(link.replace("http://testserver", "")).text
+
+    # "advance bhej diya" later: a claim to check, not money in hand
+    note = client.post("/api/orders/text", json={"text": "baaki 900 GPay kar diya hai"}).json()
+    assert note["state"] == "followup" and note["followup"]["kind"] == "payment"
+    pre = client.post(f"/api/orders/{note['id']}/followup/preview", json={"target_id": o["id"], "lang": "en"}).json()
+    assert "says ₹900 was paid" in pre["readback"]
+    o = client.post(f"/api/orders/{note['id']}/followup/merge", json={"target_id": o["id"]}).json()
+    assert o["money"]["claimed"] == 900 and o["money"]["due"] == 900
+    o = client.post(f"/api/orders/{o['id']}/payments/1/confirm", json={}).json()
+    assert o["money"]["due"] == 0 and o["money"]["paid"] == 1200
+    assert "Pura payment ho gaya" in client.get(link.replace("http://testserver", "")).text
+    o = client.delete(f"/api/orders/{o['id']}/payments/1").json()
+    assert o["money"]["due"] == 900
+    assert client.post(f"/api/orders/{o['id']}/payments", json={"amount": -5}).status_code == 422

@@ -44,6 +44,15 @@ class ConfirmIn(BaseModel):
     lang: Lang = "hi"
 
 
+class PaymentIn(BaseModel):
+    amount: float = Field(gt=0, le=10_000_000)
+    method: str | None = Field(default=None, max_length=30)
+
+
+class PaymentConfirmIn(BaseModel):
+    amount: float | None = Field(default=None, gt=0, le=10_000_000)
+
+
 class MergeIn(BaseModel):
     target_id: int
     lang: Lang = "hi"

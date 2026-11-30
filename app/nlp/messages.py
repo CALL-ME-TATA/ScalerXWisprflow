@@ -105,14 +105,32 @@ def build_confirmation(
     customer_phone: str | None = None,
     today: date | None = None,
     items: list[dict[str, Any]] | None = None,
+    due: float | None = None,
+    due_kind: str | None = None,
+    pay_url: str | None = None,
 ) -> dict[str, Any]:
+    """The WhatsApp confirmation: the owner's reply, the order summary and how to pay.
+
+    WhatsApp does not make upi:// links tappable, so when the app has a public address the
+    message carries an https pay page (UPI button and QR code) instead.
+    """
     lines = [clean_reply(reply)] if reply and reply.strip() else []
     lines += [""] + order_summary(fields, today, items)
-    amount = _value(fields, "advance")
+    if due is None:  # older callers: ask for the advance
+        amount = _value(fields, "advance")
+        due = float(amount) if amount else None
+        due_kind = "advance" if amount else None
     link = None
     if valid_vpa(vpa):
-        link = upi_link(vpa or "", business_name, float(amount) if amount else None, f"Order {order_id}")
-        lines += ["", f"Pay {'₹' + format(float(amount), 'g') + ' ' if amount else ''}by UPI: {link}"]
+        link = upi_link(vpa or "", business_name, due or None, f"Order {order_id}")
+        what = {"advance": "advance ", "balance": "balance "}.get(due_kind or "", "")
+        amount_text = f"{_money(due)} {what}" if due else ""
+        lines += ["", f"Pay {amount_text}by UPI: {pay_url or link}"]
     lines += ["", f"- {business_name} (confirmed with Pakka)"]
     message = "\n".join(lines).strip()
-    return {"message": message, "upi_link": link, "whatsapp_link": whatsapp_link(message, customer_phone)}
+    return {
+        "message": message,
+        "upi_link": link,
+        "pay_url": pay_url,
+        "whatsapp_link": whatsapp_link(message, customer_phone),
+    }

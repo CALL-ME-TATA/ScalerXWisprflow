@@ -1598,3 +1598,108 @@ dialog form {
 .fu-note .btn {
   margin-top: 0.6rem;
 }
+
+/* ---------- payment ---------- */
+.pay-step h2 {
+  margin: 0 0 0.6rem;
+}
+.pay-due {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 0 0.6rem;
+  font-weight: 700;
+}
+.pay-due strong {
+  font-size: var(--t-xl);
+  font-weight: 800;
+  font-stretch: 75%;
+}
+.pay-due.done {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--green);
+}
+.pay-due.done svg {
+  width: 20px;
+  height: 20px;
+}
+.pay-sums {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin: 0 0 0.8rem;
+  border-top: 2px solid var(--line);
+}
+.pay-sums dt,
+.pay-sums dd {
+  margin: 0;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.pay-sums dt {
+  color: var(--ink-2);
+}
+.pay-sums dd {
+  text-align: right;
+  font-weight: 700;
+}
+.pay-list {
+  list-style: none;
+  margin: 0 0 0.8rem;
+  padding: 0;
+}
+.pay-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.pay-row > svg {
+  width: 20px;
+  height: 20px;
+  color: var(--green);
+  flex: none;
+}
+.pay-row.claimed {
+  background: var(--amber-wash);
+  margin: 0 -0.5rem;
+  padding: 0.5rem;
+  border-radius: var(--r-s);
+}
+.pay-row .why {
+  display: block;
+  color: var(--amber-ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+.pay-row .btn {
+  min-height: 40px;
+  padding: 0.3rem 0.7rem;
+}
+.pay-form {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.pay-amount {
+  min-width: 0;
+  font: inherit;
+  font-weight: 700;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-m);
+  padding: 0.5rem 0.7rem;
+  min-height: var(--tap);
+}
+.pay-amount:focus-visible,
+.pay-method:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.pay-step .btn-stamp {
+  width: 100%;
+  justify-content: center;
+}

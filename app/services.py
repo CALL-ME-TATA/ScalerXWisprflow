@@ -22,7 +22,7 @@ from .nlp.extract import MISSING, Extraction, Field, extract, merge_cross_check
 from .nlp.followup import FollowUpCue
 from .nlp.followup import detect as detect_followup
 from .nlp.i18n import t
-from .nlp.messages import build_confirmation
+from .nlp.messages import build_confirmation, order_summary, upi_link, valid_vpa
 from .nlp.query import parse_query
 from .nlp.yesno import NO as NO_WORDS
 from .nlp.yesno import YES as YES_WORDS
@@ -130,6 +130,22 @@ def order_total(order: dict[str, Any]) -> float | None:
     return None
 
 
+def money_summary(order: dict[str, Any]) -> dict[str, Any]:
+    """Total, paid, balance and what to ask for now: the advance first, then the balance."""
+    total = order_total(order)
+    paid = order_paid(order)
+    claimed = sum(_num(p.get("amount")) or 0 for p in order.get("payments") or [] if not p.get("confirmed"))
+    advance = _num((order.get("fields", {}).get("advance") or {}).get("value"))
+    balance = max(total - paid, 0.0) if total is not None else None
+    if advance and paid < advance and not order.get("advance_paid"):
+        due, kind = advance - paid, "advance"
+    elif balance:
+        due, kind = balance, "balance" if paid else "total"
+    else:
+        due, kind = 0.0, None
+    return {"total": total, "paid": paid, "claimed": claimed, "balance": balance, "due": due, "due_kind": kind}
+
+
 def order_paid(order: dict[str, Any]) -> float:
     """Money the owner has confirmed as received."""
     paid = sum(_num(p.get("amount")) or 0 for p in order.get("payments") or [] if p.get("confirmed"))
@@ -160,7 +176,90 @@ class OrderService:
         order = self.db.get_order(order_id)
         if not order:
             raise NotFound(f"Order {order_id} not found")
-        return order
+        return {**order, "money": money_summary(order)}
+
+    # ---- payments
+    def add_payment(self, order_id: int, amount: float, method: str | None) -> dict[str, Any]:
+        """The owner records money received."""
+        order = self._get(order_id)
+        if not amount or amount <= 0 or amount > 10_000_000:
+            raise Invalid("Enter the amount received")
+        pay = {
+            "amount": float(amount),
+            "method": (method or "")[:30] or None,
+            "at": self.settings.now_iso(),
+            "source": "owner",
+            "confirmed": True,
+        }
+        self.db.update_order(order_id, self.settings.now_iso(), payments=[*(order.get("payments") or []), pay])
+        return self._get(order_id)
+
+    def confirm_payment(self, order_id: int, index: int, amount: float | None = None) -> dict[str, Any]:
+        """The owner checked the bank: a payment the customer claimed is real."""
+        order = self._get(order_id)
+        payments = [dict(p) for p in order.get("payments") or []]
+        if not 0 <= index < len(payments):
+            raise NotFound("Payment not found")
+        if amount:
+            payments[index]["amount"] = float(amount)
+        if not _num(payments[index].get("amount")):
+            raise Invalid("Enter the amount received")
+        payments[index]["confirmed"] = True
+        self.db.update_order(order_id, self.settings.now_iso(), payments=payments)
+        return self._get(order_id)
+
+    def remove_payment(self, order_id: int, index: int) -> dict[str, Any]:
+        order = self._get(order_id)
+        payments = list(order.get("payments") or [])
+        if not 0 <= index < len(payments):
+            raise NotFound("Payment not found")
+        payments.pop(index)
+        self.db.update_order(order_id, self.settings.now_iso(), payments=payments)
+        return self._get(order_id)
+
+    def pay_token(self, order_id: int) -> str:
+        order = self._get(order_id)
+        if order.get("pay_token"):
+            return order["pay_token"]
+        token = uuid.uuid4().hex[:20]
+        self.db.update_order(order_id, self.settings.now_iso(), pay_token=token)
+        return token
+
+    def pay_url(self, order_id: int, base_url: str | None) -> str | None:
+        base = (self.settings.public_url or base_url or "").rstrip("/")
+        if not base:
+            return None
+        return f"{base}/pay/{self.pay_token(order_id)}"
+
+    def pay_page(self, token: str) -> dict[str, Any]:
+        """What the customer's pay page shows. Only the order's own items, day and amounts."""
+        if not re.fullmatch(r"[0-9a-f]{20}", token or ""):
+            raise NotFound("Payment link not found")
+        order = self.db.get_order_by_pay_token(token)
+        if not order or order["state"] in ("cancelled", "merged"):
+            raise NotFound("Payment link not found")
+        s = self.app_settings()
+        money = money_summary(order)
+        vpa = s.get("upi_vpa")
+        business = s.get("business_name") or "Pakka"
+        link = (
+            upi_link(vpa or "", business, money["due"] or None, f"Order {order['id']}")
+            if valid_vpa(vpa) and money["due"]
+            else None
+        )
+        return {
+            "order_id": order["id"],
+            "business": business,
+            # a forwarded link should not give away where the customer lives
+            "summary": [
+                ln
+                for ln in order_summary(order["fields"], self.settings.today(), order.get("items"))
+                if not ln.startswith("Address")
+            ],
+            "money": money,
+            "upi_link": link,
+            "vpa": vpa if valid_vpa(vpa) else None,
+        }
 
     def _denormalise(self, fields: dict[str, Any]) -> dict[str, Any]:
         d = (fields.get("delivery_date") or {}).get("value")
@@ -170,7 +269,27 @@ class OrderService:
     def _order_extras(self, data: dict[str, Any], ex: Any) -> dict[str, Any]:
         """Columns derived from an extraction besides the fields: line items and recurrence."""
         rec = (data.get("recurrence") or {}).get("value")
-        return {"items": ex.items_dict(), "recurrence": rec}
+        extras: dict[str, Any] = {"items": ex.items_dict(), "recurrence": rec}
+        claim = self._claim_from(data)
+        if claim:
+            extras["payments"] = [claim]
+        return extras
+
+    def _claim_from(self, fields: dict[str, Any], note_id: int | None = None) -> dict[str, Any] | None:
+        """A payment the customer says they made ("advance bhej diya"): recorded, but unconfirmed."""
+        paid = fields.get("paid") or {}
+        if not paid or paid.get("status") == MISSING:
+            return None
+        v = paid.get("value") or {}
+        amount = _num(v.get("amount")) or _num((fields.get("advance") or {}).get("value"))
+        return {
+            "amount": amount,
+            "method": v.get("method"),
+            "at": self.settings.now_iso(),
+            "source": "note",
+            "note_order": note_id,
+            "confirmed": False,
+        }
 
     def _extract(self, text: str, today: date) -> Extraction:
         ex = extract(text, today)
@@ -382,7 +501,7 @@ class OrderService:
             values["advance_paid"] = 1
         return self.db.update_order(order_id, self.settings.now_iso(), **values) or {}
 
-    def confirm(self, order_id: int, reply: str, lang: str) -> dict[str, Any]:
+    def confirm(self, order_id: int, reply: str, lang: str, base_url: str | None = None) -> dict[str, Any]:
         order = self._get(order_id)
         if order["state"] not in ("draft", "confirmed"):
             raise Invalid("Only a draft order can be confirmed")
@@ -396,6 +515,9 @@ class OrderService:
             customer_phone=order.get("customer_phone"),
             today=self.settings.today(),
             items=order.get("items"),
+            due=order["money"]["due"],
+            due_kind=order["money"]["due_kind"],
+            pay_url=self.pay_url(order_id, base_url) if valid_vpa(s.get("upi_vpa")) else None,
         )
         self.db.update_order(order_id, self.settings.now_iso(), state="confirmed", message=result["message"])
         self._release_audio(order_id)
@@ -445,7 +567,11 @@ class OrderService:
 
     def _mark_followup(self, order_id: int, text: str, data: dict[str, Any], customer_id: int | None) -> None:
         present = {k for k, f in data.items() if f.get("status") != MISSING}
-        cue = detect_followup(text, has_item="item" in present, has_date=bool(present & {"delivery_date", "delivery_time"}))
+        if "paid" in present and "item" not in present:
+            # "advance bhej diya": a payment for an order already open
+            cue: FollowUpCue | None = FollowUpCue("payment", "strong", ["payment"])
+        else:
+            cue = detect_followup(text, has_item="item" in present, has_date=bool(present & {"delivery_date", "delivery_time"}))
         if cue is None:
             return
         candidates = self._followup_candidates(order_id, text, customer_id, cue)
@@ -465,6 +591,9 @@ class OrderService:
         said = {k: f for k, f in nf.items() if k in MERGE_FIELDS and f.get("status") != MISSING}
         plan: dict[str, Any] = {"kind": kind, "fields": {}, "add_items": []}
         if kind == "cancel":
+            return plan
+        if kind == "payment":
+            plan["payment"] = self._claim_from(nf, note["id"])
             return plan
         if kind == "add":
             lines = [dict(i) for i in (note.get("items") or []) if i.get("item")]
@@ -506,6 +635,9 @@ class OrderService:
             return ln.get("display") or ln.get("item") or ""
 
         parts = [line(ln) for ln in plan["add_items"]]
+        if plan.get("payment"):
+            amount = plan["payment"].get("amount")
+            parts.append(f"paid {'₹' + _fmt(amount) if amount else ''} (customer says)".replace("  ", " "))
         parts += [f"{labels.get(k, k)} {f.get('display')}" for k, f in plan["fields"].items()]
         return ", ".join(p for p in parts if p)
 
@@ -520,6 +652,15 @@ class OrderService:
         what = self._describe_plan(plan, lang)
         if plan["kind"] == "cancel":
             text = t("fu_cancel", lang, name=name)
+        elif plan["kind"] == "payment":
+            amount = (plan.get("payment") or {}).get("amount")
+            paid = f"₹{_fmt(amount)}" if amount else {"hi": "payment", "kn": "ಪಾವತಿ"}.get(lang, "a payment")
+            return {
+                "understood": True,
+                "readback": t("fu_payment", lang, name=name, what=paid),
+                "target_id": target_id,
+                "kind": "payment",
+            }
         elif not what:
             return {"understood": False, "readback": t("fu_nothing", lang, name=name), "target_id": target_id}
         else:
@@ -557,6 +698,11 @@ class OrderService:
             self.db.update_order(target_id, now, followup=log_)
             self.db.update_order(note_id, now, state="merged", parent_id=target_id)
             return self.update(target_id, state="cancelled")
+        if plan["kind"] == "payment":
+            payments = [*(target.get("payments") or []), plan["payment"]]
+            self.db.update_order(target_id, now, payments=payments, followup=log_)
+            self.db.update_order(note_id, now, state="merged", parent_id=target_id)
+            return self._get(target_id)
 
         fields = {k: dict(v) for k, v in (target.get("fields") or {}).items()}
         for k, f in plan["fields"].items():
@@ -735,7 +881,7 @@ class OrderService:
                 )
         elif q.intent == "pending_payments":
             orders = self._pending()
-            total = sum(float((o["fields"].get("advance") or {}).get("value") or 0) for o in orders)
+            total = sum(o["money"]["due"] for o in orders)
             answer = t("pending_payments", lang, n=len(orders), total=f"{total:g}") if orders else t("no_pending", lang)
         elif q.intent == "search":
             orders = self.db.list_orders(ids=self.db.search(q.terms))
@@ -755,8 +901,14 @@ class OrderService:
         return format_date(when)
 
     def _pending(self) -> list[dict[str, Any]]:
-        orders = self.db.list_orders(states=["confirmed"], limit=500)
-        return [o for o in orders if not o["advance_paid"] and (o["fields"].get("advance") or {}).get("value")]
+        """Orders with money still to come: an unpaid advance, or a balance after the total."""
+        orders = self.db.list_orders(states=["confirmed", "delivered"], limit=500)
+        out = []
+        for o in orders:
+            m = money_summary(o)
+            if m["due"] > 0:
+                out.append({**o, "money": m})
+        return out
 
     def digest(self, lang: str) -> dict[str, Any]:
         tomorrow = self.settings.today() + timedelta(days=1)

@@ -211,6 +211,11 @@ class Database:
             conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
             conn.execute("DELETE FROM orders_fts WHERE rowid = ?", (order_id,))
 
+    def get_order_by_pay_token(self, token: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT id FROM orders WHERE pay_token = ?", (token,)).fetchone()
+        return self.get_order(row["id"]) if row else None
+
     def list_orders(
         self,
         *,

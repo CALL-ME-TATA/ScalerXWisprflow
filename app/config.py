@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")
     timezone: str = "Asia/Kolkata"
     access_token: SecretStr | None = Field(default=None, description="If set, the app asks for this token once")
+    public_url: str | None = Field(
+        default=None, description="https address customers open pay links on, e.g. https://pakka.example.com"
+    )
     seed_demo_data: bool = True
 
     # Speech to text (incoming customer notes)

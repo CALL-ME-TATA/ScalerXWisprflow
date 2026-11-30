@@ -20,6 +20,7 @@ from . import __version__
 from .audio import ffmpeg_available
 from .config import Settings, get_settings
 from .db import Database
+from .paypage import render as render_pay_page
 from .schemas import (
     ApplyIn,
     AskIn,
@@ -30,10 +31,12 @@ from .schemas import (
     LoginIn,
     MergeIn,
     OrderPatch,
+    PaymentConfirmIn,
+    PaymentIn,
     SettingsIn,
     TextNoteIn,
 )
-from .services import Invalid, NotFound, OrderService
+from .services import Invalid, NotFound, OrderService, money_summary
 from .wispr import WisprKeyNotSet
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -243,7 +246,7 @@ def orders(
 ) -> list[dict[str, Any]]:
     states = [s for s in (state or "").split(",") if s] or None
     from_date = service.settings.today().isoformat() if upcoming else None
-    found = service.db.list_orders(states=states, on_date=date, from_date=from_date)
+    found = [{**o, "money": money_summary(o)} for o in service.db.list_orders(states=states, on_date=date, from_date=from_date)]
     # Follow-up notes already merged live inside their order, not in the list.
     return found if states else [o for o in found if o["state"] != "merged"]
 
@@ -393,8 +396,47 @@ def apply_changes(order_id: int, body: ApplyIn, service: OrderService = Depends(
 
 
 @app.post("/api/orders/{order_id}/confirm")
-def confirm(order_id: int, body: ConfirmIn, service: OrderService = Depends(svc)) -> dict[str, Any]:
-    return run(service.confirm, order_id, body.reply, body.lang)
+def confirm(order_id: int, body: ConfirmIn, request: Request, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    return run(service.confirm, order_id, body.reply, body.lang, str(request.base_url))
+
+
+# ------------------------------------------------------------------ payments
+@app.post("/api/orders/{order_id}/payments", status_code=201)
+def add_payment(order_id: int, body: PaymentIn, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    """The owner records money received (cash, UPI, anything)."""
+    return run(service.add_payment, order_id, body.amount, body.method)
+
+
+@app.post("/api/orders/{order_id}/payments/{index}/confirm")
+def confirm_payment(order_id: int, index: int, body: PaymentConfirmIn, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    """A payment the customer said they made is checked and real."""
+    return run(service.confirm_payment, order_id, index, body.amount)
+
+
+@app.delete("/api/orders/{order_id}/payments/{index}")
+def remove_payment(order_id: int, index: int, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    return run(service.remove_payment, order_id, index)
+
+
+@app.post("/api/orders/{order_id}/pay-link")
+def pay_link(order_id: int, request: Request, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    """The https pay page for this order, to share on WhatsApp."""
+    return {"url": run(service.pay_url, order_id, str(request.base_url))}
+
+
+@app.get("/pay/{token}", include_in_schema=False)
+def pay_page(token: str, service: OrderService = Depends(svc)) -> Response:
+    """Public: the customer's pay page. The token is unguessable; it shows no phone or address."""
+    try:
+        page = service.pay_page(token)
+    except NotFound:
+        return Response("This payment link is not valid.", status_code=404, media_type="text/plain")
+    lang = service.app_settings().get("language") or "hi"
+    return Response(
+        render_pay_page(page, lang),
+        media_type="text/html",
+        headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"},
+    )
 
 
 # ------------------------------------------------------------------ dictation (Wispr Flow)

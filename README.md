@@ -29,9 +29,10 @@ Open <http://localhost:3000>. No keys and no `.env` file are needed: the app sta
 4. **Never guesses.** Missing details are marked *missing*. Numbers that two speech models disagree on are marked *check*. Spoken self-corrections ("do kilo, nahi nahi, dedh kilo") keep the final value.
 5. **Fix by voice.** "Time shaam 5 baje", "date Saturday nahi, Sunday hai". Pakka reads the change back out loud ("Sahi hai?") and listens for your answer: "haan", "theek hai", "houdu", "sari" or "yes" applies it; "nahi", "galat", "illa", "beda" or "no" drops it. Anything unclear ("haan… nahi") is asked again and never taken as a yes. The answer is heard by the phone's own speech recogniser, or by Wispr Flow with the read-back as context when the phone has none. The Yes and No buttons always work too.
 6. **Follow-up notes update the order.** Real orders are conversations. When a later note says "aur ek chhota cake bhi add kar do", "wahi order, time 7 baje kar do" or "cancel kar do", Pakka does not make a second order. It suggests the open order it belongs to (same customer, a name said in the note, or the most recent one), reads the change back and waits for a spoken yes. Added items, a new time or a new price are marked as coming from the follow-up, and tapping them plays the follow-up recording. If it really is a new order, one tap keeps it separate.
-7. **Reply by voice.** Speak a reply in any style. Pakka adds the order summary and a UPI payment link, then opens WhatsApp with the message ready to send.
-8. **Ask by voice.** "Saturday ke kitne orders hain?", "Ramesh ka address kya tha?", "Kiska payment baaki hai?". The answer is read aloud.
-9. **Daily digest.** Tomorrow's deliveries and pending advances, read aloud.
+7. **Reply by voice.** Speak a reply in any style. Pakka adds the order summary and a pay link, then opens WhatsApp with the message ready to send.
+8. **Get paid.** WhatsApp cannot open `upi://` links, so the message links to an https pay page instead: a UPI button for the phone the customer is on, a QR code for paying from another phone, and the amount due. Pakka tracks total, paid and balance; it asks for the advance first, then the balance. When a note says "advance bhej diya" or "baaki 900 GPay kar diya", it is added to the order as a payment the customer *says* they made, until you check your UPI app and tap *Received*. The pay page shows the items, day and amounts, never the customer's phone or address.
+9. **Ask by voice.** "Saturday ke kitne orders hain?", "Ramesh ka address kya tha?", "Kiska payment baaki hai?" (unpaid advances and balances). The answer is read aloud.
+10. **Daily digest.** Tomorrow's deliveries and pending advances, read aloud.
 
 ### Where Wispr Flow fits
 
@@ -106,7 +107,9 @@ All settings are environment variables; every one is optional. Copy `.env.exampl
 | `LLM_API_KEY` | – | Turns on AI extraction (OpenAI, Groq, OpenRouter, Together, local) |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible base URL |
 | `LLM_MODEL` | `gpt-4o-mini` | Model name |
-| `ACCESS_TOKEN` | – | Require a token when the app is on the internet |
+| `ACCESS_TOKEN` | – | Require a token when the app is on the internet. Shares that arrive before sign-in wait in a small inbox until the app opens |
+| `PUBLIC_URL` | – | https address used in pay links, e.g. `https://pakka.example.com`. Defaults to the address the app is opened on |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Proxies trusted to set the client address (for the rate limit). Use `*` only behind a proxy that overwrites `X-Forwarded-For` |
 | `SEED_DEMO_DATA` | `true` | Add three sample orders on first start |
 | `TIMEZONE` | `Asia/Kolkata` | Used for "aaj", "kal", "parso" |
 

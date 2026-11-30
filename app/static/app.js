@@ -41,7 +41,8 @@ const I18N = {
     play_note: "Play the whole note",
     said: "What the customer said",
     tap_hint: "Tap a line to hear where it was said.",
-    timing_estimated: "Positions in the audio are estimated. Play around each point to check.",
+    timing_estimated:
+      "Positions in the audio are estimated. Play around each point to check.",
     heard_by: "Heard by",
     step_ask: "Ask the customer",
     step_fix: "Fix anything by voice",
@@ -64,9 +65,28 @@ const I18N = {
       "The audio is not clear. Play it, or ask the customer to send it again.",
     failed: "This note could not be read.",
     is_this_right: "Is this right?",
+    pay_step: "Payment",
+    pay_total: "Total",
+    pay_paid: "Paid",
+    pay_balance: "Balance",
+    pay_due_advance: "Advance due",
+    pay_due_balance: "Balance due",
+    pay_due_total: "Amount due",
+    pay_full: "Paid in full",
+    pay_claimed: "Customer says paid. Check your UPI app.",
+    pay_received: "Received",
+    pay_remove: "Remove",
+    pay_record: "Record payment",
+    pay_amount: "Amount",
+    pay_cash: "Cash",
+    pay_upi: "UPI",
+    pay_share: "Send pay link",
+    pay_link_msg: "Please pay {amount} for your order here: {url}",
     fu_title: "Update to an open order?",
-    fu_kind_add: "This note adds to an order that is already open. Pick the order:",
-    fu_kind_change: "This note changes an order that is already open. Pick the order:",
+    fu_kind_add:
+      "This note adds to an order that is already open. Pick the order:",
+    fu_kind_change:
+      "This note changes an order that is already open. Pick the order:",
     fu_kind_cancel: "This note cancels an open order. Pick the order:",
     fu_new: "No, it’s a new order",
     fu_done: "Order updated",
@@ -146,7 +166,8 @@ const I18N = {
     play_note: "Poora note suno",
     said: "Customer ne kya kaha",
     tap_hint: "Line par tap karke suniye ki kahan kaha tha.",
-    timing_estimated: "Audio mein jagah andaaze se hai. Aas-paas sunkar check kijiye.",
+    timing_estimated:
+      "Audio mein jagah andaaze se hai. Aas-paas sunkar check kijiye.",
     heard_by: "Kisne suna",
     step_ask: "Customer se poochho",
     step_fix: "Bolkar badlo",
@@ -169,9 +190,27 @@ const I18N = {
       "Awaaz saaf nahi hai. Note suniye, ya customer se dobara bhejne ko kahiye.",
     failed: "Ye note padh nahi paaya.",
     is_this_right: "Sahi hai?",
+    pay_step: "Payment",
+    pay_total: "Total",
+    pay_paid: "Mila",
+    pay_balance: "Baaki",
+    pay_due_advance: "Advance baaki",
+    pay_due_balance: "Baaki payment",
+    pay_due_total: "Payment baaki",
+    pay_full: "Pura payment mil gaya",
+    pay_claimed: "Customer keh rahe hain bhej diya. UPI app mein check kijiye.",
+    pay_received: "Mil gaya",
+    pay_remove: "Hatao",
+    pay_record: "Payment likho",
+    pay_amount: "Kitna",
+    pay_cash: "Cash",
+    pay_upi: "UPI",
+    pay_share: "Pay link bhejo",
+    pay_link_msg: "Aapke order ka {amount} payment yahan kijiye: {url}",
     fu_title: "Pehle wale order ka update?",
     fu_kind_add: "Yeh note pehle se khule order mein jodta hai. Order chuniye:",
-    fu_kind_change: "Yeh note pehle se khule order ko badalta hai. Order chuniye:",
+    fu_kind_change:
+      "Yeh note pehle se khule order ko badalta hai. Order chuniye:",
     fu_kind_cancel: "Yeh note ek khula order cancel karta hai. Order chuniye:",
     fu_new: "Nahi, yeh naya order hai",
     fu_done: "Order update ho gaya",
@@ -241,8 +280,7 @@ const I18N = {
     needs_check: "ಹೊಸ ಆರ್ಡರ್",
     upcoming: "ಪಕ್ಕಾ ಆರ್ಡರ್",
     empty_title: "ಇನ್ನೂ ಆರ್ಡರ್ ಇಲ್ಲ",
-    empty_body:
-      "WhatsApp ನಲ್ಲಿ ವಾಯ್ಸ್ ನೋಟ್ ಒತ್ತಿ ಹಿಡಿದು Share ಮಾಡಿ, Pakka ಆಯ್ಕೆಮಾಡಿ.",
+    empty_body: "WhatsApp ನಲ್ಲಿ ವಾಯ್ಸ್ ನೋಟ್ ಒತ್ತಿ ಹಿಡಿದು Share ಮಾಡಿ, Pakka ಆಯ್ಕೆಮಾಡಿ.",
     whose: "ಯಾರ ಆರ್ಡರ್?",
     new_customer: "ಹೊಸ ಗ್ರಾಹಕ",
     name: "ಹೆಸರು",
@@ -273,6 +311,23 @@ const I18N = {
     unclear: "ಧ್ವನಿ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ.",
     failed: "ಈ ನೋಟ್ ಓದಲಾಗಲಿಲ್ಲ.",
     is_this_right: "ಸರಿನಾ?",
+    pay_step: "ಪಾವತಿ",
+    pay_total: "ಒಟ್ಟು",
+    pay_paid: "ಬಂದಿದೆ",
+    pay_balance: "ಬಾಕಿ",
+    pay_due_advance: "ಮುಂಗಡ ಬಾಕಿ",
+    pay_due_balance: "ಬಾಕಿ ಪಾವತಿ",
+    pay_due_total: "ಪಾವತಿ ಬಾಕಿ",
+    pay_full: "ಪೂರ್ತಿ ಪಾವತಿ ಬಂದಿದೆ",
+    pay_claimed: "ಗ್ರಾಹಕರು ಕಳುಹಿಸಿದ್ದೇವೆ ಅಂತಾರೆ. UPI ಆ್ಯಪ್ ನೋಡಿ.",
+    pay_received: "ಬಂತು",
+    pay_remove: "ತೆಗೆ",
+    pay_record: "ಪಾವತಿ ಬರೆಯಿರಿ",
+    pay_amount: "ಮೊತ್ತ",
+    pay_cash: "ನಗದು",
+    pay_upi: "UPI",
+    pay_share: "ಪೇ ಲಿಂಕ್ ಕಳುಹಿಸಿ",
+    pay_link_msg: "ನಿಮ್ಮ ಆರ್ಡರ್‌ನ {amount} ಇಲ್ಲಿ ಪಾವತಿಸಿ: {url}",
     fu_title: "ಹಳೆಯ ಆರ್ಡರ್‌ಗೆ ಅಪ್‌ಡೇಟ್?",
     fu_kind_add: "ಈ ನೋಟ್ ತೆರೆದಿರುವ ಆರ್ಡರ್‌ಗೆ ಸೇರಿಸುತ್ತದೆ. ಆರ್ಡರ್ ಆರಿಸಿ:",
     fu_kind_change: "ಈ ನೋಟ್ ತೆರೆದಿರುವ ಆರ್ಡರ್ ಬದಲಿಸುತ್ತದೆ. ಆರ್ಡರ್ ಆರಿಸಿ:",
@@ -511,7 +566,9 @@ function speak(text) {
 // Listens once for a short answer. The browser's own recogniser is used when there is one;
 // otherwise a short clip goes to Wispr Flow. The server decides yes / no / unclear.
 function canListen() {
-  const hasBrowser = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const hasBrowser = !!(
+    window.SpeechRecognition || window.webkitSpeechRecognition
+  );
   const hasWispr =
     state.config.wispr && !!navigator.mediaDevices && "MediaRecorder" in window;
   return hasBrowser || hasWispr;
@@ -608,7 +665,11 @@ async function hearYesNo(signal, opts) {
   }
 }
 
-function confirmDialog(title, body, { yes, no, listen = false, readback, orderId } = {}) {
+function confirmDialog(
+  title,
+  body,
+  { yes, no, listen = false, readback, orderId } = {},
+) {
   const dlg = $("#dialog");
   $("#dialog-title").textContent = title;
   const status = h("p", { class: "dialog-listen", "aria-live": "polite" });
@@ -1617,22 +1678,30 @@ async function viewOrder(root, id) {
   if (o.transcript) {
     said.append(
       ...[
-      h("h2", {}, tr("said")),
-      transcriptView(o.transcript, null),
-      h("p", { class: "hint", style: "margin-top:.5rem" }, tr("tap_hint")),
-      player && o.timing === "estimated"
-        ? h("p", { class: "hint" }, tr("timing_estimated"))
-        : null,
-      o.asr
-        ? h(
-            "p",
-            { class: "hint" },
-            `${tr("heard_by")}: ${o.asr
-              .split("+")
-              .map((e) => ({ wispr: "Wispr Flow", sarvam: "Sarvam Saaras", "sarvam-translit": "Sarvam", http: "IndicConformer" })[e] || e)
-              .join(" + ")}`,
-          )
-        : null,
+        h("h2", {}, tr("said")),
+        transcriptView(o.transcript, null),
+        h("p", { class: "hint", style: "margin-top:.5rem" }, tr("tap_hint")),
+        player && o.timing === "estimated"
+          ? h("p", { class: "hint" }, tr("timing_estimated"))
+          : null,
+        o.asr
+          ? h(
+              "p",
+              { class: "hint" },
+              `${tr("heard_by")}: ${o.asr
+                .split("+")
+                .map(
+                  (e) =>
+                    ({
+                      wispr: "Wispr Flow",
+                      sarvam: "Sarvam Saaras",
+                      "sarvam-translit": "Sarvam",
+                      http: "IndicConformer",
+                    })[e] || e,
+                )
+                .join(" + ")}`,
+            )
+          : null,
       ].filter(Boolean),
     );
     if (player)
@@ -1657,7 +1726,11 @@ async function viewOrder(root, id) {
   }
 
   if (fuEntries.length) {
-    const list = h("section", { class: "said fu-notes" }, h("h2", {}, tr("fu_notes")));
+    const list = h(
+      "section",
+      { class: "said fu-notes" },
+      h("h2", {}, tr("fu_notes")),
+    );
     for (const entry of fuEntries) {
       const p = entry.audio
         ? h("audio", {
@@ -2074,6 +2147,159 @@ async function viewOrder(root, id) {
     );
   }
 
+  // ---- payment: total, paid, balance; claims to check; the customer's pay link
+  const money = o.money || {};
+  const hasMoney =
+    money.total != null || money.due > 0 || (o.payments || []).length;
+  if (["draft", "confirmed", "delivered"].includes(o.state) && hasMoney) {
+    const rs = (v) =>
+      v == null
+        ? "—"
+        : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+    const amountIn = h("input", {
+      type: "text",
+      inputmode: "decimal",
+      class: "pay-amount num",
+      placeholder: money.due ? String(money.due) : tr("pay_amount"),
+      "aria-label": tr("pay_amount"),
+    });
+    const methodIn = h(
+      "select",
+      { class: "field pay-method", "aria-label": tr("pay_upi") },
+      h("option", { value: "UPI" }, tr("pay_upi")),
+      h("option", { value: "cash" }, tr("pay_cash")),
+    );
+    const refresh = (r) => {
+      toast(tr("saved"));
+      route();
+      return r;
+    };
+    const payments = (o.payments || []).map((p, i) =>
+      h(
+        "li",
+        { class: p.confirmed ? "pay-row" : "pay-row claimed" },
+        h(
+          "span",
+          { class: "grow" },
+          h("strong", { class: "num" }, p.amount ? rs(p.amount) : "₹?"),
+          [
+            p.method,
+            new Date(p.at).toLocaleDateString(DATE_LOCALE[state.lang], {
+              day: "numeric",
+              month: "short",
+            }),
+          ]
+            .filter(Boolean)
+            .map((x) => ` · ${x}`)
+            .join(""),
+          p.confirmed ? null : h("span", { class: "why" }, tr("pay_claimed")),
+        ),
+        p.confirmed
+          ? icon("check")
+          : h(
+              "button",
+              {
+                class: "btn btn-primary",
+                type: "button",
+                onclick: async () => {
+                  const amount = p.amount || Number(amountIn.value) || null;
+                  if (!amount) return amountIn.focus();
+                  refresh(
+                    await api(`/api/orders/${o.id}/payments/${i}/confirm`, {
+                      json: { amount },
+                    }),
+                  );
+                },
+              },
+              tr("pay_received"),
+            ),
+        h(
+          "button",
+          {
+            class: "btn btn-quiet",
+            type: "button",
+            "aria-label": `${tr("pay_remove")} ${rs(p.amount)}`,
+            onclick: async () =>
+              refresh(
+                await api(`/api/orders/${o.id}/payments/${i}`, {
+                  method: "DELETE",
+                }),
+              ),
+          },
+          tr("pay_remove"),
+        ),
+      ),
+    );
+    const sharePay = async () => {
+      const { url } = await api(`/api/orders/${o.id}/pay-link`, {
+        method: "POST",
+      });
+      const text = tr("pay_link_msg")
+        .replace("{amount}", rs(money.due))
+        .replace("{url}", url);
+      window.open(waLink(o.customer_phone, text), "_blank", "noopener");
+    };
+    steps.append(
+      h(
+        "section",
+        { class: "step pay-step" },
+        h("h2", {}, tr("pay_step")),
+        money.due > 0
+          ? h(
+              "p",
+              { class: "pay-due" },
+              h("span", {}, tr(`pay_due_${money.due_kind || "total"}`)),
+              h("strong", { class: "num" }, rs(money.due)),
+            )
+          : money.total != null
+            ? h("p", { class: "pay-due done" }, icon("check"), tr("pay_full"))
+            : null,
+        money.total != null
+          ? h(
+              "dl",
+              { class: "pay-sums num" },
+              h("dt", {}, tr("pay_total")),
+              h("dd", {}, rs(money.total)),
+              h("dt", {}, tr("pay_paid")),
+              h("dd", {}, rs(money.paid)),
+              h("dt", {}, tr("pay_balance")),
+              h("dd", {}, rs(money.balance)),
+            )
+          : null,
+        payments.length ? h("ul", { class: "pay-list" }, payments) : null,
+        h(
+          "form",
+          {
+            class: "pay-form",
+            onsubmit: async (e) => {
+              e.preventDefault();
+              const amount = Number(
+                (amountIn.value || amountIn.placeholder).replace(/[^\d.]/g, ""),
+              );
+              if (!amount) return amountIn.focus();
+              refresh(
+                await api(`/api/orders/${o.id}/payments`, {
+                  json: { amount, method: methodIn.value },
+                }),
+              );
+            },
+          },
+          amountIn,
+          methodIn,
+          h("button", { class: "btn", type: "submit" }, tr("pay_record")),
+        ),
+        money.due > 0 && o.state !== "draft"
+          ? h(
+              "button",
+              { class: "btn btn-stamp", type: "button", onclick: sharePay },
+              icon("send"),
+              tr("pay_share"),
+            )
+          : null,
+      ),
+    );
+  }
+
   // ---- order actions
   const act = (label, json, cls = "btn") =>
     h(
@@ -2292,7 +2518,9 @@ async function viewSettings(root) {
           line(
             "Customer voice notes",
             cfg.speech,
-            cfg.primary_asr === "sarvam" ? "On (Sarvam Saaras)" : "On (Wispr Flow)",
+            cfg.primary_asr === "sarvam"
+              ? "On (Sarvam Saaras)"
+              : "On (Wispr Flow)",
             "Off: add a Wispr Flow key",
           ),
           line(

@@ -457,6 +457,7 @@ ITEM_STOP = {
     "reply",
     "jawab",
 }
+ITEM_STOP |= {"gpay", "googlepay", "phonepe", "paytm", "upi", "cash", "neft", "imps", "online", "transfer"}
 # "bhej do", "kar do", "likh do": here "do" is the verb "give", not the number two.
 VERB_BEFORE_DO = {
     "bhej",
@@ -888,7 +889,9 @@ def _money(tokens: list[Token], text: str, taken: set[int]) -> dict[str, list[Ca
             role = "rate"
         has_currency = s != i or e != j
         # "300 ka", "500 wala": a bare number said as what something costs
-        priced = j < n and tokens[j].norm in {"ka", "ki", "ke", "wala", "wali", "wale"} and per_target is None
+        priced = (j < n and tokens[j].norm in {"ka", "ki", "ke", "wala", "wali", "wale"} and per_target is None) or (
+            j < n and tokens[j].norm in PAY_METHODS
+        )  # "500 GPay kar diya"
         if role is None and (has_currency or priced):
             role = "amount"
         if role == "rate":
@@ -1017,7 +1020,8 @@ def _payment_claim(tokens: list[Token], text: str, money: dict[str, list[Candida
         start_tok = min(x for x in window if norms[x] in PAY_CONTEXT or parse_number(tokens, x))
         for role in ("advance", "amount", "total"):
             for c in money.get(role, []):
-                if start_tok - 2 <= c.i < k:
+                # "advance 500 bhej diya" or "advance bhej diya 500"
+                if start_tok - 2 <= c.i < k or (k < c.i <= k + 2 and amount is None):
                     amount = c.value
         label = " ".join(x for x in (f"₹{format_number(amount)}" if amount else "", f"by {method}" if method else "") if x)
         display = f"{label or 'Payment'} (customer says paid)"
@@ -1059,7 +1063,9 @@ def _address(tokens: list[Token], text: str) -> Candidate | None:
             s > 0
             and e - s < 6
             and tokens[s - 1].norm not in ADDRESS_FILLER | ADDRESS_STOP | CORRECTION_MARKERS
+            and tokens[s - 1].norm not in UNITS
             and parse_number(tokens, s - 1) is None
+            and not any(ch in text[tokens[s - 1].end : tokens[s].start] for ch in ",.;!?")
         ):
             s -= 1
         if e > s:
@@ -1229,6 +1235,10 @@ def extract(text: str, today: date) -> Extraction:
     paid = _payment_claim(tokens, text, money)
     if paid:
         f["paid"] = paid
+        pr = f.get("price")
+        # "500 GPay kar diya": the sum paid is not the order's price
+        if pr is not None and pr.start is not None and paid.start <= pr.start < paid.end and not money["total"]:
+            del f["price"]
         if "advance" in f and f["advance"].value is None and paid.value.get("amount"):
             f["advance"] = Field(paid.value["amount"], f"₹{format_number(paid.value['amount'])}", OK, paid.start, paid.end)
 

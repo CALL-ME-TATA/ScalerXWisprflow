@@ -1,6 +1,6 @@
 /* Pakka service worker: caches the app shell so it opens instantly on a slow connection.
    API calls and the share target always go to the network. */
-const CACHE = "pakka-shell-v3";
+const CACHE = "pakka-shell-v4";
 const SHELL = ["/", "/static/app.js", "/static/styles.css", "/static/icons/icon.svg",
   "/static/icons/icon-192.png", "/manifest.webmanifest",
   "/static/fonts/anek-latin-latin-wdth-normal.woff2"];
@@ -19,7 +19,8 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname === "/share-target") return;
+  // API calls, the share target and customers' pay pages (live amounts) are never cached.
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/pay/") || url.pathname === "/share-target") return;
   // Stale-while-revalidate for the shell.
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
