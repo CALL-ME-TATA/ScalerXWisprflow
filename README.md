@@ -64,6 +64,19 @@ The orders already arrive as voice, and owners think in mixed Hindi, English and
 | Whisper invented text in 1.4% of clips, linked to long pauses | Koenecke et al., *Careless Whisper*, FAccT 2024 | Silence is trimmed before transcription; two models cross-check |
 | Code-mixed words have no fixed spelling | ICON 2022; COMI-LINGUA 2025 | Variant spellings are normalised before matching and search |
 
+## Accuracy
+
+Measured with `python -m eval.run` on role-played orders from home bakers, tiffin services and tailors (Hinglish, Kannada-English and English). These are typed scripts, so they test reading the order, not hearing it.
+
+| Set | Details said | Right | Wrong, not flagged | Made up |
+|---|---|---|---|---|
+| Development: 50 scripts, rules tuned on them | 212 | 97% (83% before tuning) | 1 | 0 |
+| Held-out: 20 scripts, never used for tuning | 89 | 83% | 7 | 0 |
+
+The held-out number is the honest one. Most of its misses are prices built from rates ("100 ka ek", "250 each") and item names Pakka has not seen; every miss is listed in [`eval/results.md`](eval/results.md). Pakka never filled in a detail that was not said.
+
+**Audio.** Record the scripts in real conditions (a kitchen, a road, a fan) as `eval/audio/<id>.ogg`, then run `python -m eval.run --audio eval/audio` with `WISPR_API_KEY` and `SARVAM_API_KEY` set. It reports Wispr Flow and Sarvam on the same recordings, word error rate, and how many wrong numbers the cross-check catches. Audio numbers will be added once the recordings are in.
+
 ## Architecture
 
 ```

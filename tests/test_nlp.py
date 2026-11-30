@@ -319,3 +319,31 @@ def test_spoken_yes_no(said, expected):
     from app.nlp.yesno import classify
 
     assert classify(said) == expected
+
+
+# Failures found by the accuracy harness (eval/scripts.jsonl), kept as regressions.
+@pytest.mark.parametrize(
+    "text,field,expected",
+    [
+        ("Ondu kilo alla, eradu kilo butterscotch cake, nadiddu Sunday.", "quantity", "2 kg"),
+        ("Make it 3 kg, sorry, actually 2.5 kg, the truffle cake", "quantity", "2.5 kg"),
+        ("photo cake eradu kilo, shanivaara sanje 5 gante", "delivery_date", "Sat, 5 Dec"),
+        ("Naalku blouse holibeku, 15 tareeku olage, ondakke 400.", "price", "₹1600"),
+        ("Aunty kal se 2 tiffin roz chahiye, 120 ka ek tiffin", "price", "₹240"),
+        ("Aunty kal se 2 tiffin roz chahiye, 120 ka ek tiffin", "item", "tiffin"),
+        ("Kal 2 kilo cake, time 6 baje, nahi nahi 7 baje rakh do.", "delivery_time", "7:00 PM"),
+        ("truffle cake for Friday evening 7.", "delivery_time", "7:00 PM"),
+        ("Total 1200 bola tha na, nahi 1100 kar do, do kilo cake", "price", "₹1100"),
+        ("Aadha kilo vanilla cake aaj shaam 7 baje, Gokulam third stage.", "address", "Gokulam third stage"),
+        ("Please send 4 lunch tiffins to Infosys gate 3 at 12:30 tomorrow, 110 each.", "price", "₹440"),
+        ("Please send 4 lunch tiffins to Infosys gate 3 at 12:30 tomorrow, 110 each.", "address", "Infosys gate 3"),
+        ("I'd like 2 blouses stitched by next Monday, 500 per blouse.", "price", "₹1000"),
+        ("Ek salwar suit silna hai, 800 silai, agle Monday tak", "item", "salwar suit"),
+        ("Ek salwar suit silna hai, 800 silai, agle Monday tak", "price", "₹800"),
+        ("ek kilo, haan chocolate truffle, shaam ko 6 baje", "item", "chocolate truffle"),
+        ("Do you have eggless cakes? I want one for my son's birthday.", "item", "eggless cakes"),
+    ],
+)
+def test_harness_regressions(text, field, expected):
+    ex = extract(text, TODAY)
+    assert ex.fields[field].display == expected, (field, ex.fields[field].display)

@@ -4,63 +4,75 @@ Scripts: `scripts.jsonl` (50 role-played orders: home bakers, tiffin services, t
 
 *Accuracy* is right values over details the customer said. *Wrong, flagged* means Pakka showed the value as "check"; *wrong, not flagged* is the number that matters most, because nobody is warned. *Made up* counts details filled in that the customer never said.
 
-## Text: the 50 scripts as typed (extraction only)
+## Typed, development set: 50 scripts (the rules were tuned on these)
 
 | Field | Said | Right | Accuracy | Wrong, flagged | Wrong, not flagged | Missed | Made up |
 |---|---|---|---|---|---|---|---|
-| item | 50 | 41 | 82% | 2 | 5 | 2 | 0 |
-| quantity | 46 | 36 | 78% | 0 | 3 | 7 | 0 |
-| price | 16 | 9 | 56% | 0 | 5 | 2 | 0 |
+| item | 50 | 49 | 98% | 1 | 0 | 0 | 0 |
+| quantity | 46 | 44 | 96% | 0 | 0 | 2 | 0 |
+| price | 16 | 15 | 94% | 0 | 1 | 0 | 0 |
 | advance | 9 | 9 | 100% | 0 | 0 | 0 | 0 |
-| delivery_date | 47 | 45 | 96% | 0 | 0 | 2 | 0 |
-| delivery_time | 26 | 24 | 92% | 0 | 1 | 1 | 0 |
-| address | 18 | 13 | 72% | 0 | 1 | 4 | 0 |
-| **all** | 212 | 177 | 83% | 2 | 15 | 18 | 0 |
+| delivery_date | 47 | 47 | 100% | 0 | 0 | 0 | 0 |
+| delivery_time | 26 | 26 | 100% | 0 | 0 | 0 | 0 |
+| address | 18 | 16 | 89% | 0 | 0 | 2 | 0 |
+| **all** | 212 | 206 | 97% | 1 | 1 | 4 | 0 |
 
 | Language | Scripts | Field accuracy |
 |---|---|---|
-| english | 8 | 74% |
-| hinglish | 30 | 89% |
-| kannada-english | 12 | 76% |
+| english | 8 | 97% |
+| hinglish | 30 | 98% |
+| kannada-english | 12 | 96% |
 
 <details><summary>Every miss</summary>
 
 | Script | Field | Outcome | Expected | Got |
 |---|---|---|---|---|
-| h03 | item | wrong_flagged | "tiffin" | tiffin, roz, tiffin |
-| h03 | quantity | missed | {"amount": 2, "unit": "pcs"} | – |
-| h03 | price | wrong_silent | 240 | ₹120 |
-| h09 | address | wrong_silent | "Gokulam third stage" | stage |
-| h16 | item | wrong_silent | "salwar suit" | salwar suit, suit, silai, agle |
-| h16 | quantity | missed | {"amount": 1, "unit": "pcs"} | – |
-| h16 | price | missed | 800 | – |
-| h17 | item | missed | "chocolate truffle" | – |
-| h19 | address | missed | "Infosys gate 3" | – |
-| h21 | price | wrong_silent | 1100 | ₹1200 |
-| h28 | item | wrong_flagged | ["kurta", "pyjama"] | kurta, pyjama, kurta, pyjama |
+| h28 | item | wrong_flagged | ["kurta", "pyjama"] | kurta, pyjama, kurta |
 | h28 | quantity | missed | [{"amount": 2, "unit": "pcs"}, {"amount": 1, "unit": "pcs"}] | – |
 | h28 | price | wrong_silent | 1500 | ₹600 |
-| h29 | delivery_time | wrong_silent | "19:00" | 7:00 AM |
-| k03 | item | wrong_silent | "tiffin" | tiffin, kalisi |
-| k03 | quantity | missed | {"amount": 3, "unit": "pcs"} | – |
-| k04 | quantity | wrong_silent | {"amount": 2, "unit": "kg"} | 1 kg + 2 kg |
-| k05 | item | wrong_silent | "blouse" | blouse, tareeku olage, ondakke |
-| k05 | quantity | wrong_silent | {"amount": 4, "unit": "pcs"} | 4 pcs + 15 pcs |
-| k05 | price | missed | 1600 | – |
-| k05 | delivery_date | missed | "2026-12-15" | – |
-| k09 | item | wrong_silent | "photo cake" | photo cake, shanivaara |
-| k09 | quantity | missed | {"amount": 2, "unit": "kg"} | – |
-| k09 | delivery_date | missed | "2026-12-12" | – |
 | k10 | address | missed | "Hebbal" | – |
 | k11 | address | missed | "Gokulam" | – |
-| e04 | quantity | wrong_silent | {"amount": 2.5, "unit": "kg"} | 3 kg + 2.5 kg |
-| e04 | delivery_time | missed | "19:00" | – |
-| e05 | item | missed | "lunch tiffins" | – |
-| e05 | quantity | missed | {"amount": 4, "unit": "pcs"} | – |
-| e05 | price | wrong_silent | 440 | ₹110 |
-| e05 | address | missed | "Infosys gate 3" | – |
-| e07 | price | wrong_silent | 1000 | ₹500 |
-| e08 | item | wrong_silent | "eggless cakes" | you have, eggless cakes |
 | e08 | quantity | missed | {"amount": 1, "unit": "pcs"} | – |
+
+</details>
+
+## Typed, held-out set: 20 scripts (`heldout.jsonl`)
+
+| Field | Said | Right | Accuracy | Wrong, flagged | Wrong, not flagged | Missed | Made up |
+|---|---|---|---|---|---|---|---|
+| item | 20 | 17 | 85% | 1 | 2 | 0 | 0 |
+| quantity | 19 | 16 | 84% | 0 | 1 | 2 | 0 |
+| price | 10 | 3 | 30% | 1 | 4 | 2 | 0 |
+| advance | 2 | 2 | 100% | 0 | 0 | 0 | 0 |
+| delivery_date | 20 | 19 | 95% | 1 | 0 | 0 | 0 |
+| delivery_time | 13 | 13 | 100% | 0 | 0 | 0 | 0 |
+| address | 5 | 4 | 80% | 0 | 0 | 1 | 0 |
+| **all** | 89 | 74 | 83% | 3 | 7 | 5 | 0 |
+
+| Language | Scripts | Field accuracy |
+|---|---|---|
+| english | 3 | 86% |
+| hinglish | 12 | 79% |
+| kannada-english | 5 | 91% |
+
+<details><summary>Every miss</summary>
+
+| Script | Field | Outcome | Expected | Got |
+|---|---|---|---|---|
+| x01 | item | wrong_silent | "chocolate walnut cake" | cake |
+| x02 | price | wrong_flagged | 750 | ₹25 |
+| x05 | price | missed | 1200 | – |
+| x06 | price | wrong_silent | 400 | ₹100 |
+| x14 | delivery_date | wrong_flagged | "2026-12-13" | Sat, 12 Dec |
+| x15 | price | wrong_silent | 1500 | ₹250 |
+| x17 | item | wrong_silent | "fondant cake" | fondant, cake |
+| x17 | quantity | wrong_silent | {"amount": 3, "unit": "kg"} | 1 pcs + 3 kg |
+| x17 | price | missed | 3500 | – |
+| x17 | address | missed | "Gokulam" | – |
+| x19 | item | wrong_flagged | "pant" | pant, pant |
+| x19 | quantity | missed | {"amount": 2, "unit": "pcs"} | – |
+| x19 | price | wrong_silent | 300 | ₹150 |
+| x20 | quantity | missed | {"amount": 30, "unit": "pcs"} | – |
+| x20 | price | wrong_silent | 1200 | ₹40 |
 
 </details>

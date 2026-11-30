@@ -182,14 +182,14 @@ def load(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def run_text(scripts: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+def run_text(scripts: list[dict[str, Any]], title: str) -> tuple[str, dict[str, Any]]:
     exs = [extract(s["text"], REFERENCE_DAY) for s in scripts]
     outcomes = [score(ex, s["gold"]) for ex, s in zip(exs, scripts, strict=True)]
     by_lang: dict[str, list[dict[str, str]]] = defaultdict(list)
     for s, o in zip(scripts, outcomes, strict=True):
         by_lang[s["lang"]].append(o)
     table = field_table(outcomes)
-    md = f"## Text: the {len(scripts)} scripts as typed (extraction only)\n\n" + md_table(table)
+    md = f"## {title}\n\n" + md_table(table)
     md += "\n| Language | Scripts | Field accuracy |\n|---|---|---|\n"
     for lang, os_ in sorted(by_lang.items()):
         t = field_table(os_)[-1]
@@ -277,6 +277,7 @@ def run_audio(scripts: list[dict[str, Any]], folder: Path, settings: Settings, l
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scripts", type=Path, default=ROOT / "scripts.jsonl")
+    ap.add_argument("--heldout", type=Path, default=ROOT / "heldout.jsonl", help="scripts never used to tune the rules")
     ap.add_argument("--audio", type=Path, help="folder of recordings named <script id>.<ext>")
     ap.add_argument("--lang", default="hi", help="app language sent to the engines: hi, kn or en")
     ap.add_argument("--out", type=Path, default=ROOT / "results.md")
@@ -290,8 +291,12 @@ def main() -> None:
         '"check"; *wrong, not flagged* is the number that matters most, because nobody is warned. *Made up* counts '
         "details filled in that the customer never said.\n\n"
     )
-    text_md, _ = run_text(scripts)
+    text_md, _ = run_text(scripts, f"Typed, development set: {len(scripts)} scripts (the rules were tuned on these)")
     md += text_md
+    if args.heldout and args.heldout.exists():
+        held = load(args.heldout)
+        held_md, _ = run_text(held, f"Typed, held-out set: {len(held)} scripts (`{args.heldout.name}`)")
+        md += "\n" + held_md
     if args.audio:
         settings = Settings(data_dir=ROOT / ".tmp" / "data")
         md += "\n" + run_audio(scripts, args.audio, settings, args.lang)

@@ -89,6 +89,15 @@ WEEKDAYS: dict[str, int] = {
     "bhanuvara": 6,
     "रविवार": 6,
     "ಭಾನುವಾರ": 6,
+    # Kannada as often typed or transcribed, with a long "aa"
+    "somavaara": 0,
+    "mangalavaara": 1,
+    "budhavaara": 2,
+    "guruvaara": 3,
+    "shukravaara": 4,
+    "shanivaara": 5,
+    "ravivaara": 6,
+    "bhanuvaara": 6,
 }
 
 MONTHS: dict[str, int] = {
@@ -119,7 +128,7 @@ MONTHS: dict[str, int] = {
 }
 
 ORDINAL_SUFFIX = {"st", "nd", "rd", "th"}
-DATE_WORDS = {"tarikh", "date", "taarik"}
+DATE_WORDS = {"tarikh", "date", "taarik", "tareekh", "taarikh", "tareek", "tareeku", "tarikhu", "dinanka"}
 # "12th cross", "2nd stage", "4th main" are addresses, not dates.
 PLACE_NOUNS = {
     "cross",
@@ -300,10 +309,25 @@ def find_times(tokens: list[Token]) -> list[TimeHit]:
                     hits.append(TimeHit(t, start, j))
                 i = j
                 continue
+            # "evening 7", "shaam 6": a day-part word then a bare hour at the end of a phrase
+            if (
+                i > 0
+                and tokens[i - 1].norm in AM_WORDS | PM_WORDS
+                and 1 <= value <= 12
+                and (j == n or tokens[j].norm in {"tak", "pe", "par", "ko", "ke", "ge", "and", "aur", "at"})
+            ):
+                t = _make_time(value, tokens, i, j)
+                if t:
+                    hits.append(TimeHit(t, i - 1, j))
             i = max(j, i + 1)
             continue
         i += 1
     return hits
+
+
+def explicit_period(tokens: list[Token], i: int, j: int) -> bool:
+    """True when "subah", "shaam", "am", "pm" etc. is said next to a time."""
+    return bool(_has_word(tokens, i - 2, j + 2, AM_WORDS) or _has_word(tokens, i - 2, j + 2, PM_WORDS))
 
 
 def _make_time(value: float, tokens: list[Token], i: int, j: int) -> time | None:

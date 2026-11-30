@@ -22,6 +22,7 @@ from .dates import (
     RELATIVE_DAYS,
     TIME_WORDS,
     WEEKDAYS,
+    explicit_period,
     find_dates,
     find_times,
     format_date,
@@ -118,6 +119,7 @@ UNITS: dict[str, str] = {
 
 ITEMS = {
     "cake",
+    "truffle",
     "cakes",
     "cupcake",
     "cupcakes",
@@ -266,8 +268,14 @@ FLAVOURS = {
 }
 
 CURRENCY = {"₹", "rupees", "ರೂಪಾಯಿ", "रुपये", "रुपए", "bucks"}
-TOTAL_WORDS = {"total", "bill", "kul", "overall", "final", "milake", "milakar", "together", "sab", "poora", "pura"}
-RATE_WORDS = {"rate", "per", "each", "har", "pratyeka", "daam", "keemat", "kimat", "price", "cost", "charge", "charges"}
+TOTAL_WORDS = {
+    "total", "bill", "kul", "overall", "final", "milake", "milakar", "together", "sab", "poora", "pura",
+    "silai", "silayi", "stitching", "ottu",
+}  # fmt: skip
+RATE_WORDS = {
+    "rate", "per", "each", "har", "pratyeka", "daam", "keemat", "kimat", "price", "cost", "charge", "charges",
+    "ondakke", "ondakkey", "onduge",
+}  # fmt: skip
 PRICE_WORDS = TOTAL_WORDS | RATE_WORDS | {"amount"}
 ADVANCE_WORDS = {"advance", "token", "booking", "pehle", "upfront", "ಮುಂಗಡ", "एडवांस"}
 # A payment the customer says is already done ("advance bhej diya", "GPay kar diya"); promises
@@ -458,6 +466,12 @@ ITEM_STOP = {
     "jawab",
 }
 ITEM_STOP |= {"gpay", "googlepay", "phonepe", "paytm", "upi", "cash", "neft", "imps", "online", "transfer"}
+# verbs, fillers and day words that follow a quantity but are never the item
+ITEM_STOP |= {
+    "roz", "rozana", "daily", "agle", "agla", "next", "haan", "han", "ji", "ok", "okay", "hmm",
+    "kalisi", "kalisiddini", "kalsi", "kodi", "kodtira", "holibeku", "holiyabeku", "beku", "bekagide", "maadi",
+    "silai", "silayi", "silna", "stitching", "stitched", "you", "have", "want", "need",
+}  # fmt: skip
 # "bhej do", "kar do", "likh do": here "do" is the verb "give", not the number two.
 VERB_BEFORE_DO = {
     "bhej",
@@ -489,10 +503,11 @@ def _verb_do(tokens: list[Token], i: int) -> bool:
 
 
 ADDRESS_WORDS = {"address", "pata", "patta", "vilasa", "ವಿಳಾಸ", "पता", "location", "ghar"}
+ORDINAL_WORDS = {"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"}
 PLACE_SUFFIX = re.compile(
     r"(nagar|nagara|layout|puram|pura|palya|halli|colony|road|cross|main|circle|extension|block|stage|"
     r"sector|chowk|market|bazaar|gali|street|lane|apartment|apartments|tower|towers|society|enclave|vihar|"
-    r"garden|gardens|mohalla|ನಗರ|नगर)$"
+    r"garden|gardens|mohalla|gate|ನಗರ|नगर)$"
 )
 ADDRESS_FILLER = {
     "wahi",
@@ -697,7 +712,7 @@ def _quantities(tokens: list[Token], text: str, taken: set[int]) -> list[Candida
                 and value == int(value)
                 and 1 <= value < 1000
                 and not _clause_break(text, tokens, j - 1, k)
-                and (nxt.norm in ITEMS or _open_noun(nxt))
+                and (nxt.norm in ITEMS or _open_noun(nxt) or (k > j and nxt.norm in UNITS))  # "4 lunch tiffins"
             )
             if countable:
                 out.append(Candidate({"amount": value, "unit": "pcs"}, f"{format_number(value)} pcs", i, j))
@@ -728,13 +743,13 @@ def _items(tokens: list[Token], text: str, qtys: list[Candidate], taken: set[int
     out: list[Candidate] = []
     covered: set[int] = set()
     for k, tok in enumerate(tokens):
-        if tok.norm not in ITEMS or k in taken:
+        if (tok.norm not in ITEMS and _sing(tok.norm) not in ITEMS) or k in taken or k in covered:
             continue
         s = k
         while s > 0 and tokens[s - 1].norm in FLAVOURS and k - s < 3 and not _clause_break(text, tokens, s - 1, s):
             s -= 1
         e = k + 1
-        if e < len(tokens) and tokens[e].norm in ITEMS and tokens[e].norm != tok.norm:  # "cake pops", "saree fall"
+        if e < len(tokens) and _sing(tokens[e].norm) in ITEMS and tokens[e].norm != tok.norm:  # "cake pops", "saree fall"
             e += 1
         covered.update(range(s, e))
         label = span_text(text, tokens, s, e)
@@ -797,7 +812,10 @@ def _line_items(tokens: list[Token], text: str, qtys: list[Candidate], items: li
     for _, kind, c in events:
         corrected = _has_marker_between(tokens, last_end, c.i)
         if kind == "q":
-            if pending is not None:
+            if pending is not None and corrected and not lines:
+                # "ondu kilo alla, eradu kilo cake": the first quantity was taken back
+                pass
+            elif pending is not None:
                 attach_unpaired(pending, pending_corrected)
             pending, pending_corrected = c, corrected
         else:
@@ -839,6 +857,7 @@ def _money(tokens: list[Token], text: str, taken: set[int]) -> dict[str, list[Ca
     and "amount" (a plain sum of money with no keyword).
     """
     roles: dict[str, list[Candidate]] = {"advance": [], "total": [], "rate": [], "amount": []}
+    last: tuple[str, int, str | None] | None = None  # role, end token, rate target of the last amount
     n = len(tokens)
     i = 0
     while i < n:
@@ -894,12 +913,25 @@ def _money(tokens: list[Token], text: str, taken: set[int]) -> dict[str, list[Ca
         )  # "500 GPay kar diya"
         if role is None and (has_currency or priced):
             role = "amount"
+        # "total 1200 bola tha, nahi 1100 kar do": a bare number right after a correction
+        # replaces the amount before it, in the same role
+        if role is None and last is not None and i - last[1] <= 6 and _has_marker_between(tokens, last[1], i):
+            role = last[0]
+            if role == "rate":
+                per_target = per_target or last[2]
         if role == "rate":
             roles["rate"].append(Candidate((value, per_target), cand_display, s, e))
         elif role:
             roles[role].append(Candidate(value, cand_display, s, e))
+        if role:
+            last = (role, e, per_target)
         i = max(j, i + 1)
     return roles
+
+
+def _sing(word: str) -> str:
+    """ "blouses" -> "blouse", "tiffins" -> "tiffin" (good enough for matching)."""
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
 def _price_from_lines(lines: list[LineItem], rates: list[Candidate], tokens: list[Token]) -> tuple[float, str, str] | None:
@@ -917,7 +949,7 @@ def _price_from_lines(lines: list[LineItem], rates: list[Candidate], tokens: lis
         for r in rates:
             amount, target = r.value
             unit = UNITS.get(target or "", None)
-            if target and ln.item and target in ln.item.split():
+            if target and ln.item and _sing(target) in {_sing(w) for w in ln.item.split()}:
                 match = r
             elif target and unit and ln.quantity and ln.quantity["unit"] == unit:
                 match = r
@@ -1095,7 +1127,7 @@ def _address(tokens: list[Token], text: str) -> Candidate | None:
                 and (
                     tokens[s - 1].text[:1].isupper()
                     or tokens[s - 1].norm.isdigit()
-                    or tokens[s - 1].norm in {"st", "nd", "rd", "th", "feet", "ft"}
+                    or tokens[s - 1].norm in {"st", "nd", "rd", "th", "feet", "ft"} | ORDINAL_WORDS
                 )
             ):
                 s -= 1
@@ -1109,7 +1141,7 @@ def _address(tokens: list[Token], text: str) -> Candidate | None:
                     PLACE_SUFFIX.search(tokens[e].norm)
                     or tokens[e].text[:1].isupper()
                     or tokens[e].norm.isdigit()
-                    or tokens[e].norm in {"st", "nd", "rd", "th", "feet", "ft"}
+                    or tokens[e].norm in {"st", "nd", "rd", "th", "feet", "ft"} | ORDINAL_WORDS
                 )
             ):
                 e += 1
@@ -1175,10 +1207,16 @@ def extract(text: str, today: date) -> Extraction:
         taken.update(range(h.i, h.j))
     taken.update(rec_used)
 
-    qtys = _quantities(tokens, text, taken)
+    # "120 ka ek tiffin", "600 ka ek": "ek <item>" after a price is the unit of a rate
+    per_unit: set[int] = set()
+    for k in range(len(tokens) - 2):
+        if parse_number(tokens, k) and tokens[k + 1].norm in {"ka", "ki", "ke"} and tokens[k + 2].norm in {"ek", "one", "ondu"}:
+            per_unit.update({k + 2, k + 3})
+    qtys = _quantities(tokens, text, taken | per_unit)
     q_taken = {k for q in qtys for k in range(q.i, q.j)}
     # "450 per blouse": the word after "per" names the unit of a rate, not another item
     per_targets = {k + 1 for k, t in enumerate(tokens) if t.norm in {"per", "each", "prati"} and k + 1 < len(tokens)}
+    per_targets |= per_unit
     items = _items(tokens, text, qtys, taken | per_targets)
     lines = _line_items(tokens, text, qtys, items)
     ex.items = lines
@@ -1261,7 +1299,19 @@ def extract(text: str, today: date) -> Extraction:
             d.value = d.value.isoformat()
             f["delivery_date"] = d
 
-    t = _pick([Candidate(h.value, format_time(h.value), h.i, h.j) for h in times], tokens, text)
+    tcands = [Candidate(h.value, format_time(h.value), h.i, h.j) for h in times]
+    # "6 baje, nahi nahi 7 baje": a corrected bare hour keeps the part of day of the one it replaces
+    for a, b in zip(tcands, tcands[1:], strict=False):
+        if (
+            b.value.hour < 12
+            and a.value.hour >= 12
+            and not explicit_period(tokens, b.i, b.j)
+            and _has_marker_between(tokens, a.j, b.i + 1)
+            and abs(b.value.hour + 12 - a.value.hour) <= 4
+        ):
+            b.value = b.value.replace(hour=b.value.hour + 12)
+            b.display = format_time(b.value)
+    t = _pick(tcands, tokens, text)
     if t:
         t.value = t.value.strftime("%H:%M")
         f["delivery_time"] = t
