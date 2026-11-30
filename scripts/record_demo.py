@@ -105,6 +105,9 @@ LINES = {
 }  # fmt: skip
 
 
+HINDI_PAKKA = "pˈʌkːɑː"  # पक्का, as the Hindi voices say it
+
+
 def synthesise(voices_dir: Path) -> dict[str, tuple[Path, float]]:
     """One wav per line, cached by text and voice."""
     from kokoro_onnx import Kokoro
@@ -114,11 +117,16 @@ def synthesise(voices_dir: Path) -> dict[str, tuple[Path, float]]:
     out = {}
     for key, ln in LINES.items():
         voice, lang, speed = ln.voice
-        h = hashlib.sha1(f"{voice}|{lang}|{speed}|{ln.text}".encode()).hexdigest()[:10]
+        h = hashlib.sha1(f"{voice}|{lang}|{speed}|{ln.text}|{HINDI_PAKKA}".encode()).hexdigest()[:10]
         wav = WORK / f"{key}-{h}.wav"
         if not wav.exists():
             tts = tts or Kokoro(str(voices_dir / "kokoro-v1.0.int8.onnx"), str(voices_dir / "voices-v1.0.bin"))
-            samples, sr = tts.create(ln.text, voice=voice, speed=speed, lang=lang)
+            if lang.startswith("en"):
+                # The English voice says "packuh"; give it the Hindi "pakkaa" instead.
+                ph = tts.tokenizer.phonemize(ln.text, lang).replace("pˈækə", HINDI_PAKKA).replace("pækə", HINDI_PAKKA)
+                samples, sr = tts.create(ph, voice=voice, speed=speed, lang=lang, is_phonemes=True)
+            else:
+                samples, sr = tts.create(ln.text, voice=voice, speed=speed, lang=lang)
             sf.write(wav, samples, sr)
             print("voiced", key, flush=True)
         out[key] = (wav, sf.info(wav).duration)
@@ -156,12 +164,14 @@ h1{font-size:76px;font-weight:800;font-stretch:80%;line-height:1;margin-top:14px
 .phone{position:absolute;right:150px;top:50%;width:466px;height:980px;margin-top:-490px;background:#000;border-radius:58px;padding:18px;box-shadow:0 0 0 3px #2c3540}
 .screen{width:430px;height:944px;border-radius:42px;overflow:hidden;background:#fff}
 iframe{width:390px;height:856px;border:0;transform:scale(1.1026);transform-origin:0 0}
-.title{position:absolute;inset:0;background:#ffc20e;color:#0f1419;display:flex;flex-direction:column;justify-content:center;padding-left:140px;transition:opacity .6s}
-.title.off{opacity:0;pointer-events:none}
+.title{position:absolute;inset:0;background:#ffc20e;color:#0f1419;display:flex;flex-direction:column;justify-content:center;padding-left:140px}
+.title.off{display:none}
+.brand,.left,.sub,.foot,.phone{transition:opacity .5s}
+body.intro .brand,body.intro .left,body.intro .sub,body.intro .foot,body.intro .phone{opacity:0}
 .title h2{font-size:260px;font-weight:800;font-stretch:75%;line-height:.85}
 .title p{font-size:64px;font-weight:700;margin-top:30px}
 .title small{font-size:30px;font-weight:600;margin-top:40px}
-</style></head><body>
+</style></head><body class="intro">
 <div class="brand"><b>Pakka</b><span>WhatsApp voice notes into confirmed orders</span></div>
 <div class="left">
  <div class="kicker" id="k"></div><h1 id="t"></h1>
@@ -185,7 +195,9 @@ window.speaker=(o)=>{const c=$('card');
  const n=$('note');n.classList.toggle('on',!!o.note);n.classList.toggle('play',!!o.note);$('dur').textContent=o.note||'';
  c.classList.add('on')};
 window.stopNote=()=>$('note').classList.remove('play');
-window.titleCard=on=>$('title').classList.toggle('off',!on);
+// Cut cleanly between the title card and the app: no cross-fade with both on screen.
+window.titleCard=on=>{if(on){$('title').classList.remove('off');document.body.classList.add('intro')}
+ else{$('title').classList.add('off');requestAnimationFrame(()=>document.body.classList.remove('intro'))}};
 </script></body></html>"""
 )
 
@@ -301,13 +313,15 @@ async def film(base: str, clips: dict[str, tuple[Path, float]]) -> tuple[Path, l
         pg = await ctx.new_page()
         d = Director(pg, clips)
         await pg.goto(base + "/__stage")
+        await pg.evaluate("document.fonts.ready")
         await pg.wait_for_timeout(1500)
         app = lambda: d.app  # noqa: E731
 
         # Title, then the problem
         await asyncio.sleep(2.0)
-        await pg.evaluate("titleCard(false)")
         await d.chapter("The problem", "Orders arrive as voice notes")
+        await pg.evaluate("titleCard(false)")
+        await asyncio.sleep(0.6)
         await d.narrate("n_intro")
 
         # 1. A voice note becomes an order card
