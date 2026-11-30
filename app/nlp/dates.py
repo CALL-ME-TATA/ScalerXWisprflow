@@ -161,6 +161,8 @@ PM_WORDS = {
     "शाम",
     "raat",
     "night",
+    "tonight",
+    "afternoon",
     "ratri",
     "raatri",
     "रात",
@@ -309,6 +311,17 @@ def find_times(tokens: list[Token]) -> list[TimeHit]:
                     hits.append(TimeHit(t, start, j))
                 i = j
                 continue
+            # "9 tonight", "9 in the night", "8 at night": a bare hour, then the part of day
+            k = j
+            while k < n and k - j < 2 and tokens[k].norm in {"in", "the", "at", "ko", "ke", "me", "mein"}:
+                k += 1
+            # digits only: "kar do. Shaam 5 baje" must not read "do" (two) as 2 pm
+            if 1 <= value <= 12 and tokens[i].text.isdigit() and k < n and tokens[k].norm in AM_WORDS | PM_WORDS:
+                t = _make_time(value, tokens, i, k + 1)
+                if t:
+                    hits.append(TimeHit(t, i, k + 1))
+                    i = k + 1
+                    continue
             # "evening 7", "shaam 6": a day-part word then a bare hour at the end of a phrase
             if (
                 i > 0

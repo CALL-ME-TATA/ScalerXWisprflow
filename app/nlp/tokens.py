@@ -98,7 +98,25 @@ def normalize_word(word: str) -> str:
 
 def tokenize(text: str) -> list[Token]:
     text = unicodedata.normalize("NFC", text or "")
-    return [Token(m.group(0), normalize_word(m.group(0)), m.start(), m.end()) for m in _TOKEN_RE.finditer(text)]
+    raw = [Token(m.group(0), normalize_word(m.group(0)), m.start(), m.end()) for m in _TOKEN_RE.finditer(text)]
+    # Dictation writes "9 p.m." or "9 P. M."; join the letters back into one "pm" / "am" token.
+    out: list[Token] = []
+    k = 0
+    while k < len(raw):
+        a = raw[k]
+        if (
+            k + 1 < len(raw)
+            and a.norm in ("a", "p")
+            and raw[k + 1].norm == "m"
+            and re.fullmatch(r"\.?\s?", text[a.end : raw[k + 1].start] or "")
+        ):
+            b = raw[k + 1]
+            out.append(Token(text[a.start : b.end], a.norm + "m", a.start, b.end))
+            k += 2
+            continue
+        out.append(a)
+        k += 1
+    return out
 
 
 def span_text(text: str, tokens: list[Token], i: int, j: int) -> str:

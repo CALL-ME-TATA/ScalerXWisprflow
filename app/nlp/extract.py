@@ -1313,6 +1313,11 @@ def extract(text: str, today: date) -> Extraction:
             b.display = format_time(b.value)
     t = _pick(tcands, tokens, text)
     if t:
+        # "9 baje" with no subah/shaam/am/pm: morning is only a guess, so ask the owner to check
+        said = next((c for c in reversed(tcands) if c.display == t.display), None)
+        if said is not None and t.status == OK and 7 <= t.value.hour <= 11 and not explicit_period(tokens, said.i, said.j):
+            t.status = CHECK
+            t.reason = "Morning or evening? Not said; read as morning"
         t.value = t.value.strftime("%H:%M")
         f["delivery_time"] = t
 

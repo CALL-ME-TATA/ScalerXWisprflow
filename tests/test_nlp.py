@@ -347,3 +347,24 @@ def test_spoken_yes_no(said, expected):
 def test_harness_regressions(text, field, expected):
     ex = extract(text, TODAY)
     assert ex.fields[field].display == expected, (field, ex.fields[field].display)
+
+
+@pytest.mark.parametrize(
+    "text,expected,status",
+    [
+        ("cake kal 9 pm", "9:00 PM", "ok"),
+        ("cake kal 9 p.m.", "9:00 PM", "ok"),  # how dictation often writes it
+        ("cake kal 9 P. M.", "9:00 PM", "ok"),
+        ("kal 9:30 p.m.", "9:30 PM", "ok"),
+        ("10 a.m. kal", "10:00 AM", "ok"),
+        ("kal at 9 tonight", "9:00 PM", "ok"),
+        ("kal 9 in the night", "9:00 PM", "ok"),
+        ("kal raat 9 baje", "9:00 PM", "ok"),
+        ("subah 9 baje", "9:00 AM", "ok"),
+        ("kal 9 baje", "9:00 AM", "check"),  # no part of day said: shown for checking, not trusted
+        ("dedh kilo kar do. Shaam 5 baje tak", "5:00 PM", "ok"),
+    ],
+)
+def test_am_pm(text, expected, status):
+    f = extract(text, TODAY).fields["delivery_time"]
+    assert (f.display, f.status) == (expected, status)
