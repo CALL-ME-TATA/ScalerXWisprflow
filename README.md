@@ -48,7 +48,7 @@ The team dictated the prototype prompt and specs through Wispr Flow.
 
 ### Design
 
-Pakka replaces the order notebook kept by the stove, so its look comes from that notebook. Ballpoint-blue ink marks actions. Ruled lines and a red margin line turn each order into a ledger page. Haldi yellow marks anything to check, and a green rubber stamp marks a confirmed order. Text is set in Mukta, by the Indian foundry Ek Type, which covers both Latin and Devanagari, and Kannada uses Noto Sans Kannada. Both fonts are self-hosted under the SIL Open Font License. On phones the app has a bottom tab bar for one-handed use, 48 px touch targets, visible focus and reduced-motion support.
+Pakka looks like Indian station signage. An order is a departure: the customer's name sits on a yellow name board, tomorrow's deliveries read on a black indicator with amber lettering, and the wordmark is set in Hindi, English and Kannada like a trilingual station sign. On each order a voice tape shows where in the note every detail was said, and a tap on any detail plays that second. Signal green marks a confirmed order, an alert icon and tag mark anything to check. Text is set in Anek by the Indian foundry Ek Type, one family for Latin, Devanagari and Kannada, self-hosted under the SIL Open Font License. On phones the app has a bottom tab bar for one-handed use, 48 px touch targets, visible focus and reduced-motion support. See [DESIGN.md](DESIGN.md).
 
 ## Why voice comes first
 

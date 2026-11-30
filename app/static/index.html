@@ -1,46 +1,65 @@
 <!doctype html>
 <html lang="hi">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="Pakka turns WhatsApp order voice notes into confirmed, paid orders by voice.">
-  <title>Pakka</title>
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
-  <link rel="preload" href="/static/fonts/mukta-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/static/fonts/mukta-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/styles.css">
-</head>
-<body>
-  <header class="appbar">
-    <a class="wordmark" href="#/" aria-label="Pakka home">
-      <img src="/static/icons/icon.svg" alt="">
-      <span>Pakka</span>
-    </a>
-    <nav aria-label="Main" id="topnav"></nav>
-    <select id="lang" class="lang" aria-label="Language">
-      <option value="hi">Hinglish</option>
-      <option value="en">English</option>
-      <option value="kn">ಕನ್ನಡ</option>
-    </select>
-  </header>
-  <div id="notice" class="notice" role="status" hidden></div>
-  <main id="view" tabindex="-1"></main>
-  <nav class="tabbar" aria-label="Main" id="tabbar"></nav>
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <dialog id="dialog" aria-labelledby="dialog-title">
-    <form method="dialog">
-      <p class="dialog-title" id="dialog-title"></p>
-      <div class="dialog-body" id="dialog-body"></div>
-      <div class="dialog-actions">
-        <button value="no" class="btn" id="dialog-no">No</button>
-        <button value="yes" class="btn btn-primary" id="dialog-yes">Yes</button>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#ffc20e" />
+    <meta
+      name="description"
+      content="Pakka turns WhatsApp order voice notes into confirmed, paid orders by voice."
+    />
+    <title>Pakka</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
+    <link
+      rel="preload"
+      href="/static/fonts/anek-latin-latin-wdth-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="appbar">
+      <a class="wordmark" href="#/" aria-label="Pakka home">
+        <span lang="hi">पक्का</span><span class="wm-en" lang="en">Pakka</span
+        ><span lang="kn">ಪಕ್ಕಾ</span>
+      </a>
+      <nav aria-label="Main" id="topnav"></nav>
+      <div class="langs" id="langs" role="group" aria-label="Language">
+        <button type="button" data-lang="hi" lang="hi" aria-label="Hinglish">
+          हिं
+        </button>
+        <button type="button" data-lang="en" lang="en" aria-label="English">
+          EN
+        </button>
+        <button type="button" data-lang="kn" lang="kn" aria-label="ಕನ್ನಡ">
+          ಕ
+        </button>
       </div>
-    </form>
-  </dialog>
-  <noscript>Pakka needs JavaScript to run.</noscript>
-  <script src="/static/app.js" defer></script>
-</body>
+    </header>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <main id="view" tabindex="-1"></main>
+    <nav class="tabbar" aria-label="Main" id="tabbar"></nav>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <dialog id="dialog" aria-labelledby="dialog-title">
+      <form method="dialog">
+        <p class="dialog-title" id="dialog-title"></p>
+        <div class="dialog-body" id="dialog-body"></div>
+        <div class="dialog-actions">
+          <button value="no" class="btn" id="dialog-no">No</button>
+          <button value="yes" class="btn btn-primary" id="dialog-yes">
+            Yes
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <noscript>Pakka needs JavaScript to run.</noscript>
+    <script src="/static/app.js" defer></script>
+  </body>
 </html>
