@@ -44,6 +44,11 @@ class ConfirmIn(BaseModel):
     lang: Lang = "hi"
 
 
+class MergeIn(BaseModel):
+    target_id: int
+    lang: Lang = "hi"
+
+
 class AskIn(BaseModel):
     text: str = Field(min_length=1, max_length=500)
     lang: Lang = "hi"

@@ -28,6 +28,7 @@ from .schemas import (
     CustomerIn,
     CustomerPatch,
     LoginIn,
+    MergeIn,
     OrderPatch,
     SettingsIn,
     TextNoteIn,
@@ -242,7 +243,9 @@ def orders(
 ) -> list[dict[str, Any]]:
     states = [s for s in (state or "").split(",") if s] or None
     from_date = service.settings.today().isoformat() if upcoming else None
-    return service.db.list_orders(states=states, on_date=date, from_date=from_date)
+    found = service.db.list_orders(states=states, on_date=date, from_date=from_date)
+    # Follow-up notes already merged live inside their order, not in the list.
+    return found if states else [o for o in found if o["state"] != "merged"]
 
 
 @app.post("/api/orders/text", status_code=201)
@@ -329,6 +332,24 @@ def claim_share(token: str, background: BackgroundTasks, service: OrderService =
 @app.get("/api/orders/{order_id}")
 def get_order(order_id: int, service: OrderService = Depends(svc)) -> dict[str, Any]:
     return run(service._get, order_id)
+
+
+@app.post("/api/orders/{order_id}/followup/preview")
+def followup_preview(order_id: int, body: MergeIn, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    """Read-back for adding a follow-up note to an open order."""
+    return run(service.followup_preview, order_id, body.target_id, body.lang)
+
+
+@app.post("/api/orders/{order_id}/followup/merge")
+def followup_merge(order_id: int, body: MergeIn, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    """The owner said yes: the follow-up note updates the open order."""
+    return run(service.merge_followup, order_id, body.target_id)
+
+
+@app.post("/api/orders/{order_id}/followup/separate")
+def followup_separate(order_id: int, service: OrderService = Depends(svc)) -> dict[str, Any]:
+    """The owner says it is a new order after all."""
+    return run(service.keep_separate, order_id)
 
 
 @app.get("/api/orders/{order_id}/audio")

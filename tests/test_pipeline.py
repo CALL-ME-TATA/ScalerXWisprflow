@@ -205,3 +205,21 @@ def test_wispr_failure_marks_order_failed(tmp_path, monkeypatch):
     monkeypatch.setattr(WisprClient, "__init__", patched)
     order = _run(tmp_path, service, db)
     assert order["state"] == "failed" and "rejected" in order["error"]
+
+
+def test_voice_followup_keeps_tap_to_hear(tmp_path, monkeypatch):
+    """A follow-up voice note updates the open order; its words stay playable from the order."""
+    settings, db, service = _service(tmp_path, wispr_api_key="wk")
+    cust = db.create_customer("Kavya", None, settings.now_iso())
+    first = service.create_from_text("ek kilo red velvet cake kal shaam 6 baje", cust["id"])
+    _patch_wispr(monkeypatch, "Kavya ka order, time shaam 7 baje kar do")
+    note = _run(tmp_path, service, db)
+    assert note["state"] == "followup" and note["followup"]["candidates"] == [first["id"]]
+    merged = service.merge_followup(note["id"], first["id"])
+    t = merged["fields"]["delivery_time"]
+    assert t["display"] == "7:00 PM" and t["from_order"] == note["id"] and t["t_start"] is not None
+    assert merged["followup"]["merged"][0]["audio"] is True
+    assert Path(db.get_order(note["id"])["audio_path"]).exists()  # kept for tap-to-hear
+    # Settling the order releases the follow-up's recording too.
+    service.update(first["id"], state="delivered")
+    assert db.get_order(note["id"])["audio_path"] is None

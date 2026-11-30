@@ -237,3 +237,65 @@ def test_share_without_cookie_waits_in_inbox(tmp_path, monkeypatch):
         assert c.post(f"/api/shares/{token}/claim").status_code == 404  # only once
         assert c.post("/api/shares/../../etc/claim").status_code in (404, 405)
     get_settings.cache_clear()
+
+
+def test_followup_note_adds_to_open_order(client):
+    kavya = client.post("/api/customers", json={"name": "Kavya"}).json()
+    first = client.post(
+        "/api/orders/text", json={"text": "ek kilo red velvet cake kal shaam 6 baje, total 900", "customer_id": kavya["id"]}
+    ).json()
+    assert first["state"] == "draft"
+    note = client.post("/api/orders/text", json={"text": "Kavya ka order: aur ek chhota cake bhi add kar do, 300 ka"}).json()
+    assert note["state"] == "followup"
+    assert note["followup"]["kind"] == "add" and note["followup"]["candidates"][0] == first["id"]
+    # the follow-up waits outside the order list's counts but is still listed
+    assert note["id"] in [o["id"] for o in client.get("/api/orders").json()]
+
+    pre = client.post(f"/api/orders/{note['id']}/followup/preview", json={"target_id": first["id"], "lang": "hi"}).json()
+    assert pre["understood"] and "Kavya ke order mein jodun" in pre["readback"] and "chhota cake" in pre["readback"]
+
+    merged = client.post(f"/api/orders/{note['id']}/followup/merge", json={"target_id": first["id"]}).json()
+    assert merged["fields"]["item"]["display"] == "red velvet cake, chhota cake"
+    assert merged["fields"]["quantity"]["display"] == "1 kg + 1 pcs"
+    assert merged["fields"]["price"]["display"] == "₹1200" and merged["fields"]["price"]["from_order"] == note["id"]
+    assert merged["fields"]["delivery_time"]["display"] == "6:00 PM"  # untouched
+    assert merged["items"][-1]["from_order"] == note["id"]
+    assert merged["followup"]["merged"][0]["transcript"].startswith("Kavya ka order")
+    # the merged note is kept (for tap-to-hear) but leaves the list
+    assert client.get(f"/api/orders/{note['id']}").json()["state"] == "merged"
+    assert note["id"] not in [o["id"] for o in client.get("/api/orders").json()]
+    # merging twice is refused
+    assert client.post(f"/api/orders/{note['id']}/followup/merge", json={"target_id": first["id"]}).status_code == 422
+
+
+def test_followup_time_change_and_keep_separate(client):
+    first = client.post("/api/orders/text", json={"text": "2 kilo chocolate cake Saturday shaam 5 baje, Kuvempunagar"}).json()
+    change = client.post("/api/orders/text", json={"text": "wahi order, time shaam 7 baje kar do"}).json()
+    assert change["state"] == "followup" and change["followup"]["kind"] == "change"
+    pre = client.post(f"/api/orders/{change['id']}/followup/preview", json={"target_id": first["id"], "lang": "en"}).json()
+    assert pre["readback"].startswith("Change order #") and "time 7:00 PM" in pre["readback"]
+    merged = client.post(f"/api/orders/{change['id']}/followup/merge", json={"target_id": first["id"]}).json()
+    assert merged["fields"]["delivery_time"]["display"] == "7:00 PM" and merged["delivery_time"] == "19:00"
+    assert merged["fields"]["item"]["display"] == "chocolate cake"
+
+    # A note that only looks like a follow-up can be kept as a new order.
+    other = client.post("/api/orders/text", json={"text": "aur ek box ladoo bhi chahiye"}).json()
+    assert other["state"] == "followup"
+    kept = client.post(f"/api/orders/{other['id']}/followup/separate").json()
+    assert kept["state"] == "draft" and kept["followup"] == {}
+
+
+def test_new_orders_are_not_followups(client):
+    client.post("/api/orders/text", json={"text": "ek kilo cake kal shaam"})
+    full = client.post("/api/orders/text", json={"text": "2 kilo chocolate cake aur 1 kilo red velvet, Saturday shaam"}).json()
+    assert full["state"] == "draft"
+    plain = client.post("/api/orders/text", json={"text": "Ramesh ji ke liye 50 ladoo Sunday ko"}).json()
+    assert plain["state"] == "draft"
+
+
+def test_followup_cancel(client):
+    first = client.post("/api/orders/text", json={"text": "ek kilo cake kal shaam 6 baje"}).json()
+    note = client.post("/api/orders/text", json={"text": "wahi order cancel kar do, ab nahi chahiye"}).json()
+    assert note["followup"]["kind"] == "cancel"
+    done = client.post(f"/api/orders/{note['id']}/followup/merge", json={"target_id": first["id"]}).json()
+    assert done["state"] == "cancelled"

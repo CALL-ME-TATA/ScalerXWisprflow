@@ -113,8 +113,11 @@ class Settings(BaseSettings):
     def today(self) -> date:
         return datetime.now(ZoneInfo(self.timezone)).date()
 
+    def now(self) -> datetime:
+        return datetime.now(ZoneInfo(self.timezone))
+
     def now_iso(self) -> str:
-        return datetime.now(ZoneInfo(self.timezone)).isoformat(timespec="seconds")
+        return self.now().isoformat(timespec="seconds")
 
 
 @lru_cache

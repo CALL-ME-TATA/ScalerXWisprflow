@@ -19,6 +19,8 @@ from .llm import llm_extract, merge
 from .nlp.commands import Proposal, parse_command, readback
 from .nlp.dates import format_date
 from .nlp.extract import MISSING, Extraction, Field, extract, merge_cross_check
+from .nlp.followup import FollowUpCue
+from .nlp.followup import detect as detect_followup
 from .nlp.i18n import t
 from .nlp.messages import build_confirmation
 from .nlp.query import parse_query
@@ -31,6 +33,8 @@ log = logging.getLogger("pakka.service")
 
 DEFAULT_SETTINGS = {"business_name": "My Home Kitchen", "upi_vpa": "", "language": "hi", "owner_phone": ""}
 OPEN_STATES = ["draft", "confirmed"]
+# Fields a follow-up note may set on the order it belongs to.
+MERGE_FIELDS = ("item", "quantity", "price", "advance", "delivery_date", "delivery_time", "address", "notes")
 
 
 class NotFound(Exception):
@@ -109,6 +113,10 @@ def _num(v: Any) -> float | None:
         return float(v) if v is not None else None
     except (TypeError, ValueError):
         return None
+
+
+def _fmt(n: float) -> str:
+    return str(int(n)) if float(n).is_integer() else f"{n:.2f}".rstrip("0").rstrip(".")
 
 
 def order_total(order: dict[str, Any]) -> float | None:
@@ -193,7 +201,8 @@ class OrderService:
             **self._order_extras(data, ex),
             **self._denormalise(data),
         )
-        return self.db.update_order(oid, self.settings.now_iso()) or {}
+        self._mark_followup(oid, text, data, customer_id)
+        return self._get(oid)
 
     def store_upload(self, filename: str, content: bytes) -> Path:
         ext = Path(filename or "").suffix.lower() or ".ogg"
@@ -312,6 +321,7 @@ class OrderService:
                 **self._order_extras(data, ex),
                 **self._denormalise(data),
             )
+            self._mark_followup(order_id, primary.text, data, order.get("customer_id"))
         except (audio.AudioError, ASRError) as exc:
             self.db.update_order(order_id, now(), state="failed", error=str(exc))
         except Exception:  # noqa: BLE001 - record any failure on the order instead of losing it
@@ -392,12 +402,205 @@ class OrderService:
         return {**result, "order": self._get(order_id), "speech": t("order_confirmed", lang)}
 
     def _release_audio(self, order_id: int) -> None:
-        """Delete the voice note once the order is settled, unless the owner chose to keep it."""
+        """Delete the voice note once the order is settled, unless the owner chose to keep it.
+
+        Follow-up notes merged into the order go with it.
+        """
         order = self._get(order_id)
-        if order.get("keep_audio") or not order.get("audio_path"):
+        if order.get("keep_audio"):
             return
-        Path(order["audio_path"]).unlink(missing_ok=True)
-        self.db.update_order(order_id, self.settings.now_iso(), audio_path=None)
+        notes = [order] + [o for o in self.db.list_orders(states=["merged"], limit=500) if o.get("parent_id") == order_id]
+        for o in notes:
+            if o.get("audio_path"):
+                Path(o["audio_path"]).unlink(missing_ok=True)
+                self.db.update_order(o["id"], self.settings.now_iso(), audio_path=None)
+
+    # ---- follow-up notes: "aur ek chhota cake bhi add kar do"
+    def _followup_candidates(self, order_id: int, text: str, customer_id: int | None, cue: FollowUpCue) -> list[int]:
+        """Open orders this note most likely belongs to, best first."""
+        today = self.settings.today().isoformat()
+        open_orders = [
+            o
+            for o in self.db.list_orders(states=OPEN_STATES, limit=300)
+            if o["id"] != order_id and (not o.get("delivery_date") or o["delivery_date"] >= today)
+        ]
+        if customer_id is not None:
+            mine = [o for o in open_orders if o.get("customer_id") == customer_id]
+            if mine:
+                return [o["id"] for o in mine[:3]]
+        words = set(re.findall(r"\w+", (text or "").lower()))
+        named = [
+            o
+            for o in open_orders
+            if o.get("customer_name") and any(w in words for w in re.findall(r"\w{3,}", o["customer_name"].lower()))
+        ]
+        if named:
+            return [o["id"] for o in named[:3]]
+        # No customer to go on: only recent orders, and only when the note clearly says it is an update.
+        hours = 72 if cue.strength == "strong" else 12
+        since = (self.settings.now() - timedelta(hours=hours)).isoformat(timespec="seconds")
+        recent = [o for o in open_orders if (o.get("created_at") or "") >= since]
+        recent.sort(key=lambda o: o.get("created_at") or "", reverse=True)
+        return [o["id"] for o in recent[:3]]
+
+    def _mark_followup(self, order_id: int, text: str, data: dict[str, Any], customer_id: int | None) -> None:
+        present = {k for k, f in data.items() if f.get("status") != MISSING}
+        cue = detect_followup(text, has_item="item" in present, has_date=bool(present & {"delivery_date", "delivery_time"}))
+        if cue is None:
+            return
+        candidates = self._followup_candidates(order_id, text, customer_id, cue)
+        if not candidates:
+            return
+        self.db.update_order(
+            order_id,
+            self.settings.now_iso(),
+            state="followup",
+            followup={"kind": cue.kind, "strength": cue.strength, "cues": cue.cues, "candidates": candidates},
+        )
+
+    def _merge_plan(self, note: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
+        """What merging this follow-up note into the target order would change."""
+        kind = (note.get("followup") or {}).get("kind") or "add"
+        nf = note.get("fields") or {}
+        said = {k: f for k, f in nf.items() if k in MERGE_FIELDS and f.get("status") != MISSING}
+        plan: dict[str, Any] = {"kind": kind, "fields": {}, "add_items": []}
+        if kind == "cancel":
+            return plan
+        if kind == "add":
+            lines = [dict(i) for i in (note.get("items") or []) if i.get("item")]
+            if not lines and said.get("item"):
+                lines = [
+                    {
+                        "item": said["item"]["value"],
+                        "quantity": (said.get("quantity") or {}).get("value"),
+                        "display": said["item"]["display"],
+                    }
+                ]
+            plan["add_items"] = lines
+            for k in ("item", "quantity"):
+                said.pop(k, None)
+            if lines:
+                said.pop("price", None)  # the price said with an added item is that item's price
+                plan["added_price"] = (
+                    (nf.get("price") or {}).get("value") if (nf.get("price") or {}).get("status") == "ok" else None
+                )
+        plan["fields"] = said
+        return plan
+
+    def _describe_plan(self, plan: dict[str, Any], lang: str) -> str:
+        labels = {
+            "delivery_date": "date",
+            "delivery_time": "time",
+            "price": "price",
+            "advance": "advance",
+            "address": "address",
+            "notes": "note",
+            "item": "item",
+            "quantity": "quantity",
+        }
+
+        def line(ln: dict[str, Any]) -> str:
+            q = ln.get("quantity") or {}
+            if q.get("unit") == "pcs" and ln.get("item"):
+                return f"{_fmt(q['amount'])} {ln['item']}"  # "1 chhota cake", not "1 pcs chhota cake"
+            return ln.get("display") or ln.get("item") or ""
+
+        parts = [line(ln) for ln in plan["add_items"]]
+        parts += [f"{labels.get(k, k)} {f.get('display')}" for k, f in plan["fields"].items()]
+        return ", ".join(p for p in parts if p)
+
+    def followup_preview(self, note_id: int, target_id: int, lang: str) -> dict[str, Any]:
+        note, target = self._get(note_id), self._get(target_id)
+        if note["state"] != "followup":
+            raise Invalid("This note is not waiting to be added to an order")
+        if target["state"] not in OPEN_STATES or target_id == note_id:
+            raise Invalid("That order is no longer open")
+        plan = self._merge_plan(note, target)
+        name = target.get("customer_name") or t("fu_order_n", lang, n=target_id)
+        what = self._describe_plan(plan, lang)
+        if plan["kind"] == "cancel":
+            text = t("fu_cancel", lang, name=name)
+        elif not what:
+            return {"understood": False, "readback": t("fu_nothing", lang, name=name), "target_id": target_id}
+        else:
+            text = t("fu_add" if plan["kind"] == "add" and plan["add_items"] else "fu_change", lang, name=name, what=what)
+        return {
+            "understood": True,
+            "readback": f"{text} {t('is_this_right', lang)}",
+            "target_id": target_id,
+            "kind": plan["kind"],
+        }
+
+    def merge_followup(self, note_id: int, target_id: int) -> dict[str, Any]:
+        """Apply a follow-up note to the order it belongs to, after the owner's yes.
+
+        Every value taken from the note remembers which note it came from (from_order), so
+        tap-to-hear still plays the customer's own words from the follow-up recording.
+        """
+        note, target = self._get(note_id), self._get(target_id)
+        preview = self.followup_preview(note_id, target_id, "en")
+        if not preview["understood"]:
+            raise Invalid("Nothing to add from this note")
+        plan = self._merge_plan(note, target)
+        now = self.settings.now_iso()
+        entry = {
+            "order_id": note_id,
+            "at": now,
+            "kind": plan["kind"],
+            "transcript": note.get("transcript") or "",
+            "audio": bool(note.get("audio_path")),
+            "summary": self._describe_plan(plan, "en"),
+        }
+        log_ = dict(target.get("followup") or {})
+        log_["merged"] = [*(log_.get("merged") or []), entry]
+        if plan["kind"] == "cancel":
+            self.db.update_order(target_id, now, followup=log_)
+            self.db.update_order(note_id, now, state="merged", parent_id=target_id)
+            return self.update(target_id, state="cancelled")
+
+        fields = {k: dict(v) for k, v in (target.get("fields") or {}).items()}
+        for k, f in plan["fields"].items():
+            fields[k] = {**f, "status": "ok" if f.get("status") == "ok" else f.get("status"), "from_order": note_id}
+        items = [dict(i) for i in (target.get("items") or [])]
+        if plan["add_items"]:
+            if not items and (fields.get("item") or {}).get("status") != MISSING and fields.get("item"):
+                q = fields.get("quantity") or {}
+                items = [{"item": fields["item"]["value"], "quantity": q.get("value") if q.get("status") != MISSING else None,
+                          "display": " ".join(x for x in (q.get("display") if q.get("status") != MISSING else "", fields["item"]["display"]) if x)}]  # fmt: skip
+            items += [{**ln, "from_order": note_id} for ln in plan["add_items"]]
+            named = [i for i in items if i.get("item")]
+            fields["item"] = {
+                **(fields.get("item") or {}),
+                "value": [i["item"] for i in named],
+                "display": ", ".join(i["item"] for i in named),
+                "status": "ok",
+                "reason": None,
+            }
+            if all(i.get("quantity") for i in items):
+                fields["quantity"] = {
+                    **(fields.get("quantity") or {}),
+                    "value": [i["quantity"] for i in items],
+                    "display": " + ".join(f"{_fmt(i['quantity']['amount'])} {i['quantity']['unit']}" for i in items),
+                    "status": "ok",
+                    "reason": None,
+                }
+            price = fields.get("price") or {}
+            added = plan.get("added_price") or sum(_num(ln.get("total")) or 0 for ln in plan["add_items"]) or None
+            if added and _num(price.get("value")) is not None and price.get("status") != MISSING:
+                total = _num(price["value"]) + added
+                fields["price"] = {**price, "value": total, "display": f"₹{_fmt(total)}", "status": "ok", "from_order": note_id}
+            elif price and price.get("status") != MISSING:
+                fields["price"] = {**price, "status": "check", "reason": t("fu_price_check", "en")}
+        self.db.update_order(target_id, now, fields=fields, items=items, followup=log_, **self._denormalise(fields))
+        self.db.update_order(note_id, now, state="merged", parent_id=target_id)
+        return self._get(target_id)
+
+    def keep_separate(self, note_id: int) -> dict[str, Any]:
+        """The owner says the note is a new order after all."""
+        note = self._get(note_id)
+        if note["state"] != "followup":
+            raise Invalid("This note is not waiting to be added to an order")
+        return self.db.update_order(note_id, self.settings.now_iso(), state="draft", followup={}) or {}
 
     def delete(self, order_id: int) -> None:
         order = self._get(order_id)

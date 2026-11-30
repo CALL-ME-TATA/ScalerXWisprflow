@@ -859,6 +859,16 @@ select:focus {
   color: var(--blue);
   border-color: var(--blue);
 }
+.tag.followup {
+  background: var(--blue);
+  color: #fff;
+  border-color: var(--blue);
+}
+.tag.merged {
+  background: var(--blue-wash);
+  color: var(--blue);
+  border-color: var(--blue);
+}
 .tag.draft {
   background: var(--surface);
   color: var(--ink);
@@ -1532,4 +1542,59 @@ dialog form {
 
 .layout .primary > .section-head:first-child {
   margin-top: 0;
+}
+
+/* ---------- follow-up notes ---------- */
+.fu-targets {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.8rem 0 1rem;
+}
+.fu-target {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.1rem 0.8rem;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--r-m);
+  padding: 0.7rem 0.9rem;
+  min-height: var(--tap);
+  cursor: pointer;
+}
+.fu-target:hover {
+  background: var(--board-wash);
+}
+.fu-target:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.fu-target .who {
+  font-weight: 800;
+  font-size: var(--t-l);
+}
+.fu-target .what {
+  grid-column: 1;
+  color: var(--ink-2);
+}
+.fu-target .when {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-weight: 700;
+}
+.fu-note {
+  border-top: 2px solid var(--line);
+  padding-top: 0.8rem;
+  margin-top: 0.8rem;
+}
+.fu-note:first-of-type {
+  border-top: 0;
+  margin-top: 0.4rem;
+  padding-top: 0;
+}
+.fu-note .btn {
+  margin-top: 0.6rem;
 }

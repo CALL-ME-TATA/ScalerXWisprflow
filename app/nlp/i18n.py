@@ -68,6 +68,28 @@ _STRINGS: dict[str, dict[str, str]] = {
     "today": {"en": "today", "hi": "aaj", "kn": "ಇವತ್ತು"},
     "tomorrow": {"en": "tomorrow", "hi": "kal", "kn": "ನಾಳೆ"},
     "upcoming": {"en": "the coming days", "hi": "aane wale dino", "kn": "ಮುಂದಿನ ದಿನಗಳು"},
+    "fu_add": {
+        "en": "Add to {name}'s order: {what}.",
+        "hi": "{name} ke order mein jodun: {what}.",
+        "kn": "{name} ಆರ್ಡರ್‌ಗೆ ಸೇರಿಸಲಾ: {what}.",
+    },
+    "fu_change": {
+        "en": "Change {name}'s order: {what}.",
+        "hi": "{name} ke order mein badlun: {what}.",
+        "kn": "{name} ಆರ್ಡರ್ ಬದಲಿಸಲಾ: {what}.",
+    },
+    "fu_cancel": {"en": "Cancel {name}'s order.", "hi": "{name} ka order cancel karun.", "kn": "{name} ಆರ್ಡರ್ ರದ್ದು ಮಾಡಲಾ."},
+    "fu_nothing": {
+        "en": "I could not find what to change in {name}'s order.",
+        "hi": "{name} ke order mein kya badalna hai, samajh nahi aaya.",
+        "kn": "{name} ಆರ್ಡರ್‌ನಲ್ಲಿ ಏನು ಬದಲಿಸಬೇಕು ಅರ್ಥ ಆಗಲಿಲ್ಲ.",
+    },
+    "fu_order_n": {"en": "order #{n}", "hi": "order #{n}", "kn": "ಆರ್ಡರ್ #{n}"},
+    "fu_price_check": {
+        "en": "An item was added; check the price",
+        "hi": "Item joda gaya; price check kijiye",
+        "kn": "ಐಟಂ ಸೇರಿಸಲಾಗಿದೆ; ಬೆಲೆ ನೋಡಿ",
+    },
 }
 
 

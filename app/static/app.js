@@ -64,6 +64,16 @@ const I18N = {
       "The audio is not clear. Play it, or ask the customer to send it again.",
     failed: "This note could not be read.",
     is_this_right: "Is this right?",
+    fu_title: "Update to an open order?",
+    fu_kind_add: "This note adds to an order that is already open. Pick the order:",
+    fu_kind_change: "This note changes an order that is already open. Pick the order:",
+    fu_kind_cancel: "This note cancels an open order. Pick the order:",
+    fu_new: "No, it’s a new order",
+    fu_done: "Order updated",
+    fu_yes: "Yes, update",
+    fu_merged: "This note was added to",
+    fu_notes: "Follow-up notes",
+    fu_from: "From a follow-up note",
     say_yes_no: "Say “yes” or “no”, or tap",
     listening_short: "Listening…",
     not_caught: "Didn’t catch that. Say “yes” or “no” again.",
@@ -159,6 +169,16 @@ const I18N = {
       "Awaaz saaf nahi hai. Note suniye, ya customer se dobara bhejne ko kahiye.",
     failed: "Ye note padh nahi paaya.",
     is_this_right: "Sahi hai?",
+    fu_title: "Pehle wale order ka update?",
+    fu_kind_add: "Yeh note pehle se khule order mein jodta hai. Order chuniye:",
+    fu_kind_change: "Yeh note pehle se khule order ko badalta hai. Order chuniye:",
+    fu_kind_cancel: "Yeh note ek khula order cancel karta hai. Order chuniye:",
+    fu_new: "Nahi, yeh naya order hai",
+    fu_done: "Order update ho gaya",
+    fu_yes: "Haan, update karo",
+    fu_merged: "Yeh note joda gaya",
+    fu_notes: "Baad ke notes",
+    fu_from: "Baad ke note se",
     say_yes_no: "“Haan” ya “nahi” boliye, ya tap kijiye",
     listening_short: "Sun raha hai…",
     not_caught: "Samajh nahi aaya. Phir se “haan” ya “nahi” boliye.",
@@ -253,6 +273,16 @@ const I18N = {
     unclear: "ಧ್ವನಿ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ.",
     failed: "ಈ ನೋಟ್ ಓದಲಾಗಲಿಲ್ಲ.",
     is_this_right: "ಸರಿನಾ?",
+    fu_title: "ಹಳೆಯ ಆರ್ಡರ್‌ಗೆ ಅಪ್‌ಡೇಟ್?",
+    fu_kind_add: "ಈ ನೋಟ್ ತೆರೆದಿರುವ ಆರ್ಡರ್‌ಗೆ ಸೇರಿಸುತ್ತದೆ. ಆರ್ಡರ್ ಆರಿಸಿ:",
+    fu_kind_change: "ಈ ನೋಟ್ ತೆರೆದಿರುವ ಆರ್ಡರ್ ಬದಲಿಸುತ್ತದೆ. ಆರ್ಡರ್ ಆರಿಸಿ:",
+    fu_kind_cancel: "ಈ ನೋಟ್ ತೆರೆದಿರುವ ಆರ್ಡರ್ ರದ್ದು ಮಾಡುತ್ತದೆ. ಆರ್ಡರ್ ಆರಿಸಿ:",
+    fu_new: "ಇಲ್ಲ, ಇದು ಹೊಸ ಆರ್ಡರ್",
+    fu_done: "ಆರ್ಡರ್ ಅಪ್‌ಡೇಟ್ ಆಯ್ತು",
+    fu_yes: "ಹೌದು, ಅಪ್‌ಡೇಟ್ ಮಾಡಿ",
+    fu_merged: "ಈ ನೋಟ್ ಸೇರಿಸಲಾಗಿದೆ",
+    fu_notes: "ನಂತರದ ನೋಟ್‌ಗಳು",
+    fu_from: "ನಂತರದ ನೋಟ್‌ನಿಂದ",
     say_yes_no: "“ಹೌದು” ಅಥವಾ “ಇಲ್ಲ” ಎನ್ನಿ, ಅಥವಾ ಒತ್ತಿ",
     listening_short: "ಕೇಳುತ್ತಿದೆ…",
     not_caught: "ಅರ್ಥ ಆಗಲಿಲ್ಲ. ಮತ್ತೆ “ಹೌದು” ಅಥವಾ “ಇಲ್ಲ” ಎನ್ನಿ.",
@@ -344,6 +374,8 @@ const FIELD_LABELS = {
 const STATE_LABELS = {
   en: {
     processing: "Reading",
+    followup: "Update?",
+    merged: "Added",
     draft: "Ready to confirm",
     check: "To check",
     unclear: "Not clear",
@@ -354,6 +386,8 @@ const STATE_LABELS = {
   },
   hi: {
     processing: "Padh raha",
+    followup: "Update?",
+    merged: "Jod diya",
     draft: "Pakka karna hai",
     check: "Check karo",
     unclear: "Saaf nahi",
@@ -363,6 +397,8 @@ const STATE_LABELS = {
     cancelled: "Cancel",
   },
   kn: {
+    followup: "ಅಪ್‌ಡೇಟ್?",
+    merged: "ಸೇರಿಸಲಾಗಿದೆ",
     processing: "ಓದುತ್ತಿದೆ",
     draft: "ಪಕ್ಕಾ ಮಾಡಿ",
     check: "ಪರಿಶೀಲಿಸಿ",
@@ -1093,7 +1129,7 @@ async function viewHome(root) {
   }
 
   const attention = orders.filter((o) =>
-    ["processing", "draft", "unclear", "failed"].includes(o.state),
+    ["processing", "followup", "draft", "unclear", "failed"].includes(o.state),
   );
   const upcoming = orders.filter((o) => o.state === "confirmed");
   const head = (key, n) =>
@@ -1311,7 +1347,11 @@ function tapeView(o, fields, labels, player, onPick) {
   const audio = !!player;
   const pos = (f) => (audio ? [f.t_start, f.t_end] : [f.start, f.end]);
   const items = FIELD_ORDER.filter(
-    (k) => fields[k] && pos(fields[k])[0] != null && pos(fields[k])[1] != null,
+    (k) =>
+      fields[k] &&
+      !fields[k].from_order && // said in a follow-up note, not on this tape
+      pos(fields[k])[0] != null &&
+      pos(fields[k])[1] != null,
   ).map((k) => ({
     key: k,
     f: fields[k],
@@ -1495,12 +1535,33 @@ async function viewOrder(root, id) {
   const rowFor = new Map();
   let tape = null;
 
+  // Follow-up notes merged into this order: their words, and their audio for tap-to-hear.
+  const fuEntries = o.followup?.merged || [];
+  const fuViews = new Map();
+  const fuEntry = (id) => fuEntries.find((e) => e.order_id === id);
+  const playRange = (p, f) => {
+    p.currentTime = Math.max(0, f.t_start - 0.5);
+    p.dataset.stopAt = f.t_end + 0.5;
+    p.play();
+  };
+
   function activate(key) {
     const f = fields[key];
     if (!f) return;
     rowFor.forEach((li, k) => li.classList.toggle("active", k === key));
     if (tape) tape.setActive(key);
     const t = said.querySelector(".transcript");
+    if (f.from_order) {
+      if (t) t.replaceWith(transcriptView(o.transcript, null));
+      const fu = fuViews.get(f.from_order);
+      if (!fu) return;
+      fu.box
+        .querySelector(".transcript")
+        .replaceWith(transcriptView(fu.entry.transcript, f));
+      fu.box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (fu.player && f.t_start != null) playRange(fu.player, f);
+      return;
+    }
     if (t) t.replaceWith(transcriptView(o.transcript, f));
     if (player && f.t_start != null) {
       player.currentTime = Math.max(0, f.t_start - 0.5);
@@ -1512,7 +1573,11 @@ async function viewOrder(root, id) {
   for (const key of FIELD_ORDER) {
     const f = fields[key];
     if (!f) continue;
-    const canPlay = player && f.t_start != null;
+    // a follow-up only carries what changes; what it leaves out is not missing
+    if (o.state === "followup" && f.status === "missing") continue;
+    const canPlay = f.from_order
+      ? fuEntry(f.from_order)?.audio && f.t_start != null
+      : player && f.t_start != null;
     const flagged = f.status !== "ok";
     const li = h("li", { class: `fact ${flagged ? f.status : ""}`.trim() });
     const btn = h(
@@ -1591,9 +1656,157 @@ async function viewOrder(root, id) {
     primary.append(said);
   }
 
+  if (fuEntries.length) {
+    const list = h("section", { class: "said fu-notes" }, h("h2", {}, tr("fu_notes")));
+    for (const entry of fuEntries) {
+      const p = entry.audio
+        ? h("audio", {
+            src: `/api/orders/${entry.order_id}/audio`,
+            preload: "none",
+          })
+        : null;
+      if (p)
+        p.addEventListener("timeupdate", () => {
+          if (p.dataset.stopAt && p.currentTime >= Number(p.dataset.stopAt)) {
+            p.pause();
+            delete p.dataset.stopAt;
+          }
+        });
+      const when = new Date(entry.at).toLocaleString(DATE_LOCALE[state.lang], {
+        day: "numeric",
+        month: "short",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      const box = h(
+        "div",
+        { class: "fu-note" },
+        h("p", { class: "hint num" }, when),
+        transcriptView(entry.transcript, null),
+        p
+          ? h(
+              "button",
+              {
+                class: "btn",
+                type: "button",
+                onclick: () => {
+                  delete p.dataset.stopAt;
+                  p.currentTime = 0;
+                  p.play();
+                },
+              },
+              icon("play"),
+              tr("play_note"),
+            )
+          : null,
+        p,
+      );
+      fuViews.set(entry.order_id, { entry, box, player: p });
+      list.append(box);
+    }
+    primary.append(list);
+  }
+
   const steps = h("div", { class: "stack" });
   side.append(steps);
   let n = 0;
+
+  // ---- a follow-up note: which open order does it update?
+  if (o.state === "followup") {
+    const ids = o.followup?.candidates || [];
+    const targets = (
+      await Promise.all(
+        ids.map((cid) => api(`/api/orders/${cid}`).catch(() => null)),
+      )
+    ).filter((t) => t && ["draft", "confirmed"].includes(t.state));
+    const addTo = async (t) => {
+      const p = await api(`/api/orders/${o.id}/followup/preview`, {
+        json: { target_id: t.id, lang: state.lang },
+      });
+      if (!p.understood) {
+        speak(p.readback);
+        toast(p.readback);
+        return;
+      }
+      const ok = await confirmDialog(tr("is_this_right"), p.readback, {
+        listen: true,
+        readback: p.readback,
+        orderId: t.id,
+        yes: tr("fu_yes"),
+      });
+      if (!ok) return;
+      await api(`/api/orders/${o.id}/followup/merge`, {
+        json: { target_id: t.id, lang: state.lang },
+      });
+      toast(tr("fu_done"));
+      location.hash = `#/orders/${t.id}`;
+    };
+    const kind = o.followup?.kind || "add";
+    steps.append(
+      h(
+        "section",
+        { class: "step attention" },
+        h(
+          "div",
+          { class: "step-head" },
+          h("span", { class: "step-n" }, ++n),
+          h("h2", {}, tr("fu_title")),
+        ),
+        h("p", {}, tr(`fu_kind_${kind}`)),
+        h(
+          "div",
+          { class: "fu-targets" },
+          targets.map((t) =>
+            h(
+              "button",
+              { class: "fu-target", type: "button", onclick: () => addTo(t) },
+              h(
+                "span",
+                { class: "who" },
+                t.customer_name || `${tr("order")} #${t.id}`,
+              ),
+              h("span", { class: "what" }, orderWhat(t)),
+              h(
+                "span",
+                { class: "when num" },
+                [whenParts(t)[0], whenParts(t)[1]?.join(" ")]
+                  .filter(Boolean)
+                  .join(" · "),
+              ),
+            ),
+          ),
+        ),
+        h(
+          "button",
+          {
+            class: "btn",
+            type: "button",
+            onclick: async () => {
+              await api(`/api/orders/${o.id}/followup/separate`, {
+                method: "POST",
+              });
+              route();
+            },
+          },
+          tr("fu_new"),
+        ),
+      ),
+    );
+  }
+  if (o.state === "merged" && o.parent_id) {
+    steps.append(
+      h(
+        "section",
+        { class: "step" },
+        h("p", {}, tr("fu_merged")),
+        h(
+          "a",
+          { class: "btn btn-primary", href: `#/orders/${o.parent_id}` },
+          `${tr("order")} #${o.parent_id}`,
+        ),
+      ),
+    );
+  }
 
   // ---- whose order
   if (!o.customer_id && ["draft", "unclear", "failed"].includes(o.state)) {

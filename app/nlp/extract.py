@@ -199,6 +199,23 @@ ITEMS = {
     "ಕೇಕ್",
 }
 FLAVOURS = {
+    # sizes read as part of the item: "ek chhota cake", "bada box"
+    "chhota",
+    "chota",
+    "chhoti",
+    "choti",
+    "chhote",
+    "chote",
+    "bada",
+    "badi",
+    "bade",
+    "small",
+    "big",
+    "medium",
+    "mini",
+    "large",
+    "sanna",
+    "dodda",
     "chocolate",
     "choco",
     "vanilla",
@@ -245,7 +262,6 @@ FLAVOURS = {
     "lunch",
     "dinner",
     "breakfast",
-    "mini",
     "jar",
 }
 
@@ -871,7 +887,9 @@ def _money(tokens: list[Token], text: str, taken: set[int]) -> dict[str, list[Ca
         if per_target and role != "advance":
             role = "rate"
         has_currency = s != i or e != j
-        if role is None and has_currency:
+        # "300 ka", "500 wala": a bare number said as what something costs
+        priced = j < n and tokens[j].norm in {"ka", "ki", "ke", "wala", "wali", "wale"} and per_target is None
+        if role is None and (has_currency or priced):
             role = "amount"
         if role == "rate":
             roles["rate"].append(Candidate((value, per_target), cand_display, s, e))

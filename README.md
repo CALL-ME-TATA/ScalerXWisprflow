@@ -28,9 +28,10 @@ Open <http://localhost:3000>. No keys and no `.env` file are needed: the app sta
 3. **Tap to hear.** Each detail plays the exact second it was said, so checking "1.5 kg" never means replaying the whole note.
 4. **Never guesses.** Missing details are marked *missing*. Numbers that two speech models disagree on are marked *check*. Spoken self-corrections ("do kilo, nahi nahi, dedh kilo") keep the final value.
 5. **Fix by voice.** "Time shaam 5 baje", "date Saturday nahi, Sunday hai". Pakka reads the change back out loud ("Sahi hai?") and listens for your answer: "haan", "theek hai", "houdu", "sari" or "yes" applies it; "nahi", "galat", "illa", "beda" or "no" drops it. Anything unclear ("haan… nahi") is asked again and never taken as a yes. The answer is heard by the phone's own speech recogniser, or by Wispr Flow with the read-back as context when the phone has none. The Yes and No buttons always work too.
-6. **Reply by voice.** Speak a reply in any style. Pakka adds the order summary and a UPI payment link, then opens WhatsApp with the message ready to send.
-7. **Ask by voice.** "Saturday ke kitne orders hain?", "Ramesh ka address kya tha?", "Kiska payment baaki hai?". The answer is read aloud.
-8. **Daily digest.** Tomorrow's deliveries and pending advances, read aloud.
+6. **Follow-up notes update the order.** Real orders are conversations. When a later note says "aur ek chhota cake bhi add kar do", "wahi order, time 7 baje kar do" or "cancel kar do", Pakka does not make a second order. It suggests the open order it belongs to (same customer, a name said in the note, or the most recent one), reads the change back and waits for a spoken yes. Added items, a new time or a new price are marked as coming from the follow-up, and tapping them plays the follow-up recording. If it really is a new order, one tap keeps it separate.
+7. **Reply by voice.** Speak a reply in any style. Pakka adds the order summary and a UPI payment link, then opens WhatsApp with the message ready to send.
+8. **Ask by voice.** "Saturday ke kitne orders hain?", "Ramesh ka address kya tha?", "Kiska payment baaki hai?". The answer is read aloud.
+9. **Daily digest.** Tomorrow's deliveries and pending advances, read aloud.
 
 ### Where Wispr Flow fits
 
